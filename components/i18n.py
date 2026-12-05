@@ -1,4 +1,7 @@
-"""English, Estonian, Lithuanian, and Spanish localisation for FastLearn."""
+"""English, Estonian, Lithuanian, Spanish and Russian localisation for FastLearn.
+
+Russian is machine-translated and pending native review. See docs/ru_locale.md.
+"""
 
 from __future__ import annotations
 
@@ -9,12 +12,13 @@ from urllib.parse import urlsplit
 
 
 DEFAULT_LANG = "en"
-SUPPORTED_LANGS = ("en", "et", "lt", "es")
+SUPPORTED_LANGS = ("en", "et", "lt", "es", "ru")
 LANG_META = {
     "en": {"flag": "🇬🇧", "name": "English"},
     "et": {"flag": "🇪🇪", "name": "Eesti"},
     "lt": {"flag": "🇱🇹", "name": "Lietuvių"},
     "es": {"flag": "🇪🇸", "name": "Español"},
+    "ru": {"flag": "🇷🇺", "name": "Русский (машинный перевод)"},
 }
 FASTLEARN_HOSTS = {
     "fastlearn.school", "www.fastlearn.school",
@@ -342,6 +346,18 @@ def _add_spanish_ui() -> None:
 
 
 _add_spanish_ui()
+
+
+def _add_russian_ui() -> None:
+    """Machine-translated Russian, pending native review. Not a signed translation."""
+    path = Path(__file__).resolve().parents[1] / "data" / "ui_translations_ru.json"
+    translations = json.loads(path.read_text(encoding="utf-8"))
+    for key, value in translations.items():
+        if key in TEXT:
+            TEXT[key]["ru"] = value
+
+
+_add_russian_ui()
 
 
 def t(key: str, lang: str = DEFAULT_LANG, **values) -> str:
