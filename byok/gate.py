@@ -15,6 +15,8 @@ from __future__ import annotations
 import logging
 import os
 
+from eu_llm import EuLlmError, env_assistant_enabled
+
 from . import llm as _llm
 from . import store
 
@@ -44,10 +46,16 @@ class QueryGate:
         if self.reason == "limit":
             return (
                 f"You've used all **{self.limit} free AI queries** for this workspace. "
-                "To keep using the assistant, add your organization's own API key "
-                "(xAI, OpenAI, Anthropic or Google) on the "
-                "**[BYOK settings page](/byok)** — it's encrypted and stays private "
+                "To keep using the assistant, add your organization's own EU Mistral API key "
+                "on the **[BYOK settings page](/byok)** — it's encrypted and stays private "
                 "to your workspace."
+            )
+        if self.reason == "ai_disabled":
+            return "The AI assistant is turned off for this organisation."
+        if self.reason == "us_provider_disabled":
+            return (
+                "That provider is disabled. FastLearn only sends learner and course data "
+                "to EU-hosted Mistral."
             )
         if self.reason == "no_house_key":
             return (
@@ -70,13 +78,20 @@ def begin_query(session, get_org) -> QueryGate:
     if not org:
         return QueryGate(None, True, "no_identity")
     org_id = str(org)
+    if not env_assistant_enabled():
+        return QueryGate(org_id, True, "ai_disabled")
 
-    # 1. BYOK key present -> unlimited, use their key.
+    # 1. BYOK key present -> unlimited, use their EU Mistral key.
     key = store.get_key(org_id)
     if key:
         provider, api_key, model = key
+        if (provider or "").lower() != "mistral":
+            return QueryGate(org_id, True, "us_provider_disabled")
         try:
             m = _llm.build_chat_model(provider, api_key, model)
+        except EuLlmError as e:
+            log.warning("BYOK model build refused for org %s: %s", org_id, e)
+            return QueryGate(org_id, True, "us_provider_disabled")
         except Exception as e:  # bad key config -> surface as a blocked gate
             log.warning("BYOK model build failed for org %s: %s", org_id, e)
             return QueryGate(org_id, True, "no_house_key")
@@ -88,8 +103,13 @@ def begin_query(session, get_org) -> QueryGate:
         return QueryGate(org_id, True, "limit", used=used)
 
     provider = _llm.house_provider()
+    if provider != "mistral":
+        return QueryGate(org_id, True, "us_provider_disabled", used=used)
     hk = _llm.house_key(provider)
     if not hk:
         return QueryGate(org_id, True, "no_house_key", used=used)
-    m = _llm.build_chat_model(provider, hk, _llm.house_model(provider))
+    try:
+        m = _llm.build_chat_model(provider, hk, _llm.house_model(provider))
+    except EuLlmError:
+        return QueryGate(org_id, True, "us_provider_disabled", used=used)
     return QueryGate(org_id, False, "free", model=m, provider=provider, used=used)

@@ -1,4 +1,4 @@
-/* FastLearn voice tutor — browser PCM16 audio over xAI Realtime WebSocket. */
+/* FastLearn voice control. Realtime voice to non-EU providers is disabled. */
 (function () {
     "use strict";
 
@@ -230,75 +230,14 @@
         if (active || starting) return;
         starting = true;
         hidePanel();
-        showPanel("connecting", label("voiceMicrophone", "Requesting microphone…"));
+        showPanel("connecting", label("voiceConnecting", "Connecting…"));
         try {
-            microphoneStream = await navigator.mediaDevices.getUserMedia({
-                audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true},
-            });
-        } catch (_error) {
-            starting = false;
-            showPanel("error", label("voiceBlocked", "Microphone blocked — allow access and try again."));
-            return;
+            await requestSession();
+            showPanel("error", label("voiceUnavailable", "Voice is unavailable."));
+        } catch (error) {
+            showPanel("error", error.message || label("voiceUnavailable", "Voice is unavailable."));
         }
-
-        try {
-            const session = await requestSession();
-            const AudioContext = window.AudioContext || window.webkitAudioContext;
-            microphoneContext = new AudioContext();
-            playbackContext = new AudioContext({sampleRate: rate});
-            await Promise.all([microphoneContext.resume(), playbackContext.resume()]);
-
-            socket = new WebSocket(
-                `wss://api.x.ai/v1/realtime?model=${encodeURIComponent(session.model)}`,
-                [`xai-client-secret.${session.client_secret}`],
-            );
-            socket.addEventListener("open", function () {
-                active = true;
-                starting = false;
-                setButtonState(true);
-                socket.send(JSON.stringify({
-                    type: "session.update",
-                    session: {
-                        voice: session.voice,
-                        instructions: session.instructions,
-                        turn_detection: {type: "server_vad"},
-                        audio: {
-                            input: {
-                                format: {type: "audio/pcm", rate},
-                                transcription: {model: "grok-transcribe"},
-                            },
-                            output: {format: {type: "audio/pcm", rate}},
-                        },
-                    },
-                }));
-                showPanel("listening", label("voiceListening", "Listening…"));
-            });
-            socket.addEventListener("message", function (message) {
-                try { handleEvent(JSON.parse(message.data)); } catch (_error) { /* Ignore malformed events. */ }
-            });
-            socket.addEventListener("error", function () {
-                showPanel("error", label("voiceUnavailable", "Voice is temporarily unavailable."));
-            });
-            socket.addEventListener("close", function () {
-                if (active || starting) stopVoice();
-            });
-
-            sourceNode = microphoneContext.createMediaStreamSource(microphoneStream);
-            processor = microphoneContext.createScriptProcessor(4096, 1, 1);
-            silentGain = microphoneContext.createGain();
-            silentGain.gain.value = 0;
-            sourceNode.connect(processor);
-            processor.connect(silentGain);
-            silentGain.connect(microphoneContext.destination);
-            processor.onaudioprocess = function (audioEvent) {
-                if (!socket || socket.readyState !== WebSocket.OPEN) return;
-                const pcm = downsample(audioEvent.inputBuffer.getChannelData(0), microphoneContext.sampleRate);
-                socket.send(JSON.stringify({type: "input_audio_buffer.append", audio: encodePCM16(pcm)}));
-            };
-        } catch (_error) {
-            stopVoice(false);
-            showPanel("error", label("voiceUnavailable", "Voice is temporarily unavailable."));
-        }
+        starting = false;
     }
 
     function stopVoice(hide) {

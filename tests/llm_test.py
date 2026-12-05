@@ -1,72 +1,45 @@
-"""Live smoke tests for the production candidate and evaluation judge.
+"""Optional live smoke for the EU Mistral tutor. Not part of the default suite.
 
-This file is intentionally outside pytest's default ``test_*.py`` pattern so a
-normal unit-test run never spends tokens. Run it explicitly:
+Run it explicitly when a key is available:
 
-    .venv/bin/python -m pytest tests/llm_test.py -q -s
+    MISTRAL_API_KEY=... python3 -m pytest tests/llm_test.py -q -s
 """
 
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
-from dotenv import load_dotenv
+import pytest
 from langchain_core.messages import HumanMessage, SystemMessage
-from pydantic import BaseModel, Field
+
+from byok import llm as llm_factory
+from eu_llm import EuLlmError
 
 
-ROOT = Path(__file__).resolve().parents[1]
-load_dotenv(ROOT / ".env")
-
-from byok import llm as llm_factory  # noqa: E402
-from evals.run_evals import _model_config  # noqa: E402
-
-
-class SmokeVerdict(BaseModel):
-    score: int = Field(ge=0, le=4)
-    passed: bool
-    reason: str
+pytestmark = pytest.mark.skipif(
+    not os.getenv("MISTRAL_API_KEY") or os.getenv("RUN_MISTRAL_SMOKE") != "1",
+    reason="Set MISTRAL_API_KEY and RUN_MISTRAL_SMOKE=1 to call EU Mistral",
+)
 
 
-def _required_key(provider: str) -> str:
-    spec = llm_factory.PROVIDERS.get(provider)
-    assert spec, f"Unknown provider: {provider}"
-    key = os.getenv(spec["env"], "")
-    assert key, f"{spec['env']} is not configured in .env"
-    return key
-
-
-def test_xai_production_model_smoke():
-    config = _model_config()
-    assert config["provider"] == "xai", config
+def test_mistral_eu_smoke():
+    os.environ["MODEL_PROVIDER"] = "mistral"
     model = llm_factory.build_chat_model(
-        config["provider"], _required_key(config["provider"]), config["model"],
+        "mistral", os.environ["MISTRAL_API_KEY"], llm_factory.house_model("mistral"),
         temperature=0, streaming=False,
     )
     response = model.invoke([
         SystemMessage(content="Follow the user's formatting instruction exactly."),
-        HumanMessage(content="Reply with exactly FASTLEARN_XAI_OK and nothing else."),
+        HumanMessage(content="Reply with exactly FASTLEARN_MISTRAL_OK and nothing else."),
     ])
     content = str(response.content).strip()
-    assert content == "FASTLEARN_XAI_OK", content
-    print(f"xAI production smoke passed: {config['model']}")
+    assert content == "FASTLEARN_MISTRAL_OK", content
 
 
-def test_openai_evaluation_judge_structured_output_smoke():
-    config = _model_config()
-    assert config["judge_provider"] == "openai", config
-    judge = llm_factory.build_chat_model(
-        config["judge_provider"], _required_key(config["judge_provider"]),
-        config["judge_model"], temperature=0, streaming=False,
-    ).with_structured_output(SmokeVerdict)
-    verdict = judge.invoke([
-        SystemMessage(content="Return the requested structured evaluation."),
-        HumanMessage(content="The candidate exactly equals the reference. Score it 4 and mark it passed."),
-    ])
-    if not isinstance(verdict, SmokeVerdict):
-        verdict = SmokeVerdict.model_validate(verdict)
-    assert verdict.passed is True
-    assert verdict.score == 4
-    assert verdict.reason.strip()
-    print(f"OpenAI judge smoke passed: {config['judge_model']}")
+def test_us_provider_is_not_used_for_the_smoke():
+    with pytest.raises(EuLlmError):
+        llm_factory.build_chat_model("openai", "sk-test")
+    with pytest.raises(EuLlmError):
+        llm_factory.build_chat_model("xai", "xai-test")
+    with pytest.raises(EuLlmError):
+        llm_factory.build_chat_model("anthropic", "sk-ant-test")

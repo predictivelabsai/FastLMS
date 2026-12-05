@@ -79,9 +79,9 @@ The production model is configured with:
 
 The semantic judge is configured separately with:
 
-- `EVAL_JUDGE_PROVIDER` (default `openai`)
-- `EVAL_JUDGE_MODEL` or the legacy `JUDGE_LLM`
-- the matching provider API key
+- `EVAL_JUDGE_PROVIDER` (default `mistral`; US providers are refused)
+- `EVAL_JUDGE_MODEL` (default `mistral-small-latest`)
+- `MISTRAL_API_KEY`
 
 Both models run at temperature zero. Using a judge from a different model
 family is recommended because it reduces correlated errors, although it does

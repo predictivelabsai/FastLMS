@@ -1,105 +1,72 @@
-"""LangChain chat-model factory shared by every FastSME product.
+"""LangChain chat-model factory for EU-hosted Mistral.
 
-One place builds the ``BaseChatModel`` for all four supported providers, whether
-the key comes from an org's BYOK credential or the deployment's house key.
-Providers map onto LangChain integrations:
-
-  - xai / openai  -> ``ChatOpenAI`` (xAI uses the OpenAI-compatible endpoint)
-  - anthropic     -> ``ChatAnthropic``
-  - google        -> ``ChatGoogleGenerativeAI`` (Gemini; optional dependency)
-
-All heavy imports are lazy so ``import byok`` never requires LangChain until an
-actual query runs.
+Authoring and evaluation calls go through Mistral La Plateforme, or through
+``MISTRAL_BASE_URL`` when that host is an EU Mistral deployment. xAI, OpenAI,
+Anthropic and Google are refused before a client is constructed.
 """
 from __future__ import annotations
 
 import os
 
+from urllib.parse import urlparse
+
+from eu_llm import BLOCKED_HOSTS, DEFAULT_BASE_URL, DEFAULT_MODEL, EuLlmError
+
 # provider id -> display + defaults. Order defines the settings dropdown order.
 PROVIDERS: dict[str, dict] = {
-    "xai": {
-        "label": "xAI (Grok)",
-        "env": "XAI_API_KEY",
-        "model": os.getenv("XAI_MODEL", "grok-4-1-fast-reasoning"),
-        "base_url": os.getenv("XAI_BASE_URL", "https://api.x.ai/v1"),
-    },
-    "openai": {
-        "label": "OpenAI",
-        "env": "OPENAI_API_KEY",
-        "model": os.getenv("OPENAI_MODEL", "gpt-4o"),
-        "base_url": None,
-    },
-    "anthropic": {
-        "label": "Anthropic (Claude)",
-        "env": "ANTHROPIC_API_KEY",
-        "model": os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5"),
-        "base_url": None,
-    },
-    "google": {
-        "label": "Google (Gemini)",
-        "env": "GOOGLE_API_KEY",
-        "model": os.getenv("GOOGLE_MODEL", "gemini-1.5-flash"),
-        "base_url": None,
+    "mistral": {
+        "label": "Mistral (EU)",
+        "env": "MISTRAL_API_KEY",
+        "model": os.getenv("MISTRAL_MODEL", DEFAULT_MODEL),
+        "base_url": os.getenv("MISTRAL_BASE_URL", DEFAULT_BASE_URL),
     },
 }
 
 
 def build_chat_model(provider: str, api_key: str, model: str | None = None,
                      temperature: float = 0.3, streaming: bool = True):
-    """Return a LangChain ``BaseChatModel`` for the given provider + key."""
-    provider = (provider or "xai").lower()
-    spec = PROVIDERS.get(provider, PROVIDERS["xai"])
-    model = model or spec["model"]
-
-    if provider in ("xai", "openai"):
-        from langchain_openai import ChatOpenAI
-
-        kw = dict(model=model, api_key=api_key, temperature=temperature,
-                  streaming=streaming, timeout=90)
-        if spec["base_url"]:
-            kw["base_url"] = spec["base_url"]
-        return ChatOpenAI(**kw)
-
-    if provider == "anthropic":
-        from langchain_anthropic import ChatAnthropic
-
-        return ChatAnthropic(model=model, api_key=api_key, temperature=temperature,
-                             streaming=streaming, timeout=90, max_tokens=1500)
-
-    if provider == "google":
-        # Gemini is a placeholder provider — supported but its LangChain
-        # integration is an optional install.
-        try:
-            from langchain_google_genai import ChatGoogleGenerativeAI
-        except ImportError as e:  # pragma: no cover
-            raise RuntimeError(
-                "Google/Gemini selected but langchain-google-genai is not installed. "
-                "Run: pip install langchain-google-genai"
-            ) from e
-        return ChatGoogleGenerativeAI(model=model, google_api_key=api_key,
-                                      temperature=temperature)
-
-    # Unknown provider — fall back to the xAI-compatible client.
+    """Return a LangChain chat model bound to EU Mistral."""
+    provider = (provider or "mistral").lower()
+    if provider not in PROVIDERS:
+        raise EuLlmError(
+            f"{provider} is disabled. FastLearn sends learner and course data only to "
+            "EU-hosted Mistral. Set MODEL_PROVIDER=mistral and MISTRAL_API_KEY."
+        )
+    spec = PROVIDERS["mistral"]
+    base_url = (os.getenv("MISTRAL_BASE_URL") or spec["base_url"] or DEFAULT_BASE_URL).strip().rstrip("/")
+    host = (urlparse(base_url).hostname or "").lower()
+    if host in BLOCKED_HOSTS or not host:
+        raise EuLlmError(
+            "MISTRAL_BASE_URL is not an allowed EU Mistral endpoint. "
+            f"The default is {DEFAULT_BASE_URL}."
+        )
     from langchain_openai import ChatOpenAI
 
-    return ChatOpenAI(model=model, api_key=api_key, temperature=temperature,
-                      streaming=streaming, base_url=PROVIDERS["xai"]["base_url"],
-                      timeout=90)
+    return ChatOpenAI(
+        model=model or os.getenv("MISTRAL_MODEL") or spec["model"],
+        api_key=api_key,
+        temperature=temperature,
+        streaming=streaming,
+        timeout=90,
+        base_url=base_url,
+    )
 
 
 # --- deployment "house" key helpers ----------------------------------------
 
 def house_provider() -> str:
-    return (os.getenv("MODEL_PROVIDER") or os.getenv("LLM_PROVIDER") or "xai").lower()
+    return (os.getenv("MODEL_PROVIDER") or os.getenv("LLM_PROVIDER") or "mistral").lower()
 
 
 def house_key(provider: str | None = None) -> str:
     provider = provider or house_provider()
-    spec = PROVIDERS.get(provider, PROVIDERS["xai"])
-    return os.getenv(spec["env"], "")
+    if provider != "mistral":
+        return ""
+    return os.getenv("MISTRAL_API_KEY", "")
 
 
 def house_model(provider: str | None = None) -> str:
     provider = provider or house_provider()
-    # MODEL_NAME mirrors the convention used by the per-app web/ai.py templates.
-    return os.getenv("MODEL_NAME") or PROVIDERS.get(provider, PROVIDERS["xai"])["model"]
+    if provider != "mistral":
+        return ""
+    return os.getenv("MISTRAL_MODEL") or os.getenv("MODEL_NAME") or DEFAULT_MODEL

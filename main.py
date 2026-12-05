@@ -31,6 +31,8 @@ import language_learning as languages
 import learning_chat
 import question_generation
 import school
+import eu_llm
+import package_export
 import visualizations
 import voice
 from app_version import APP_VERSION
@@ -244,6 +246,41 @@ def _require_teacher(req):
     return user, None
 
 
+def _password_form(lang: str):
+    return Div(
+        H2(t("change_password", lang), style="font-size:16px; margin:24px 0 8px;"),
+        P(t("password_policy", lang), cls="page-subtitle"),
+        Form(
+            Label(t("current_password", lang), cls="form-label"),
+            Input(name="current_password", type="password", autocomplete="current-password", required=True, cls="form-input"),
+            Label(t("new_password", lang), cls="form-label"),
+            Input(name="new_password", type="password", autocomplete="new-password", required=True, minlength=account_auth.MIN_PASSWORD_LENGTH, cls="form-input"),
+            Button(t("change_password", lang), type="submit", cls="btn btn-primary"),
+            method="post", action="/app/profile/password", cls="strategy-form",
+        ),
+        cls="password-change",
+    )
+
+
+def _ai_switch(user: dict, lang: str):
+    with db.connect() as conn:
+        enabled = eu_llm.assistant_enabled(conn)
+    return Form(
+        H2(t("ai_switch", lang), style="font-size:16px; margin:24px 0 8px;"),
+        P(t("ai_usage_note", lang), cls="ai-usage-note", role="note"),
+        Label(
+            Input(name="enabled", type="checkbox", value="1", checked=enabled),
+            " " + t("ai_switch_label", lang),
+        ),
+        Button(t("save_settings", lang), type="submit", cls="btn btn-secondary"),
+        method="post", action="/app/admin/ai", cls="strategy-form",
+    )
+
+
+def _ai_usage_note(lang: str):
+    return P(t("ai_usage_note", lang), cls="ai-usage-note", role="note")
+
+
 def _can_manage_or_redirect(user, course_id: int):
     with db.connect() as conn:
         allowed = db.can_manage_course(conn, user, int(course_id))
@@ -441,7 +478,8 @@ def register_page(req):
                 Div("or", cls="auth-divider"),
                 Div(Label("Display name", cls="form-label"), Input(name="display_name", cls="form-input", required=True), cls="form-group"),
                 Div(Label(t("email", lang), cls="form-label"), Input(name="email", type="email", cls="form-input", required=True), cls="form-group"),
-                Div(Label(t("password", lang), cls="form-label"), Input(name="password", type="password", cls="form-input", required=True, minlength=6), cls="form-group"),
+                Div(Label(t("password", lang), cls="form-label"), Input(name="password", type="password", cls="form-input", required=True, minlength=account_auth.MIN_PASSWORD_LENGTH), cls="form-group"),
+                P(t("password_policy", lang), cls="page-subtitle"),
                 Button(t("create_account", lang), cls="btn btn-primary btn-block", type="submit"),
                 method="post",
                 action="/auth/register",
@@ -459,8 +497,8 @@ async def register_post(req):
     email = form.get("email", "").strip().lower()
     password = form.get("password", "")
     role = str(form.get("role", "")).strip().lower()
-    if not name or not email or len(password) < 6 or role not in account_auth.SIGNUP_ROLES:
-        return RedirectResponse("/auth/register?error=All+fields+required+and+password+min+6+chars", status_code=303)
+    if not name or not email or account_auth.password_policy_error(password) or role not in account_auth.SIGNUP_ROLES:
+        return RedirectResponse("/auth/register?error=All+fields+required+and+password+min+12+characters", status_code=303)
     with db.begin() as conn:
         existing = db.get_user_by_email(conn, email)
         if existing:
@@ -709,6 +747,9 @@ def course_detail(req, slug: str):
             method="post", action=f"/app/course/{course['id']}/clone",
         ) if course.get("is_default") and not can_edit and user.get("role") in {"teacher", "instructor"} else ""),
         A(t("assign_course", lang), href=f"/app/team?course_id={course['id']}", cls="btn btn-secondary"),
+        A(t("export_scorm", lang), href=f"/app/course/{course['id']}/export/scorm12", cls="btn btn-secondary"),
+        A(t("export_xapi", lang), href=f"/app/course/{course['id']}/export/xapi", cls="btn btn-secondary"),
+        A(t("export_web", lang), href=f"/app/course/{course['id']}/export/web", cls="btn btn-secondary"),
         cls="course-staff-actions",
     ) if is_staff else ""
     hero = Div(
@@ -805,6 +846,37 @@ async def enrol(req, slug: str):
             {"u": user["id"], "c": course["id"]},
         )
     return RedirectResponse(f"/app/course/{slug}", status_code=303)
+
+
+@app.get("/app/course/{course_id:int}/export/{fmt}")
+def export_course_package(req, course_id: int, fmt: str):
+    """Download one course as a single SCORM 1.2, xAPI or offline web ZIP."""
+    user, redir = _require_login(req)
+    if redir:
+        return redir
+    if fmt not in {"scorm12", "xapi", "web"}:
+        return Response("Unknown package format", status_code=404)
+    if user.get("role") not in {"teacher", "instructor", "admin"}:
+        return Response("Teachers export course packages.", status_code=403)
+    lang = get_lang(req)
+    with db.connect() as conn:
+        document = package_export.load_course_document(conn, course_id, lang=lang)
+        if not document:
+            return Response("Course not found", status_code=404)
+        if not document["published"] and not db.can_manage_course(conn, user, course_id):
+            return Response("Course not found", status_code=404)
+    if fmt == "scorm12":
+        payload = package_export.build_scorm12_zip(document)
+    elif fmt == "xapi":
+        payload = package_export.build_xapi_zip(document)
+    else:
+        payload = package_export.build_web_zip(document)
+    filename = f"{document['slug']}-{fmt}.zip"
+    return Response(
+        payload,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1580,6 +1652,7 @@ def chat_workspace(req):
             A("+ " + t("new_chat", lang), href="/app/chat/new", cls="chat-new-button"),
             cls="chat-header",
         ),
+        _ai_usage_note(lang),
         Div(*message_elements, id="chat-messages", cls="chat-messages"),
         Div(
             Form(
@@ -1683,8 +1756,6 @@ async def chat_stream_workspace(req):
 
     async def generate():
         try:
-            provider = os.environ.get("MODEL_PROVIDER", "xai")
-            model = os.environ.get("DEFAULT_MODEL", "grok-4-1-fast-reasoning")
             audience = session_context.get("role", "student")
             system_prompt = learning_chat.build_agent_system_prompt(
                 role=audience, language=lang, lesson=lesson,
@@ -1707,53 +1778,19 @@ async def chat_stream_workspace(req):
                 pending_tokens = ""
                 return f"data: {json.dumps(payload)}\n\n"
 
-            if provider in {"xai", "openai"}:
-                import httpx
-                api_key = os.environ.get("XAI_API_KEY" if provider == "xai" else "OPENAI_API_KEY", "")
-                endpoint = "https://api.x.ai/v1/chat/completions" if provider == "xai" else "https://api.openai.com/v1/chat/completions"
-                async with httpx.AsyncClient() as client:
-                    response = await client.post(
-                        endpoint,
-                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                        json={"model": model, "messages": llm_messages, "stream": True}, timeout=60,
-                    )
-                    response.raise_for_status()
-                    async for line in response.aiter_lines():
-                        if line.startswith("data: ") and line != "data: [DONE]":
-                            try:
-                                token = json.loads(line[6:]).get("choices", [{}])[0].get("delta", {}).get("content", "")
-                                if token:
-                                    event = response_event(token)
-                                    if event:
-                                        yield event
-                            except json.JSONDecodeError:
-                                pass
-            elif provider == "anthropic":
-                import httpx
-                api_key = os.environ.get("ANTHROPIC_API_KEY", "")
-                anthropic_messages = [item for item in llm_messages if item["role"] != "system"]
-                async with httpx.AsyncClient() as client:
-                    response = await client.post(
-                        "https://api.anthropic.com/v1/messages",
-                        headers={"x-api-key": api_key, "anthropic-version": "2023-06-01", "Content-Type": "application/json"},
-                        json={"model": model, "max_tokens": 4096, "system": system_prompt,
-                              "messages": anthropic_messages, "stream": True}, timeout=60,
-                    )
-                    response.raise_for_status()
-                    async for line in response.aiter_lines():
-                        if line.startswith("data: "):
-                            try:
-                                chunk = json.loads(line[6:])
-                                token = chunk.get("delta", {}).get("text", "") if chunk.get("type") == "content_block_delta" else ""
-                                if token:
-                                    event = response_event(token)
-                                    if event:
-                                        yield event
-                            except json.JSONDecodeError:
-                                pass
-            else:
-                full_response = "No LLM provider configured. Set MODEL_PROVIDER to xai, openai, or anthropic."
+            with db.connect() as conn:
+                ai_on = eu_llm.assistant_enabled(conn)
+            if not ai_on:
+                full_response = "The AI assistant is turned off for this organisation."
                 yield f"data: {json.dumps({'html': render_chat_markdown(full_response)})}\n\n"
+            else:
+                async for token in eu_llm.stream_chat(
+                    llm_messages,
+                    redact_names=(user.get("display_name") or "", user.get("email") or ""),
+                ):
+                    event = response_event(token)
+                    if event:
+                        yield event
 
             if pending_tokens:
                 yield response_event("", force=True)
@@ -1893,6 +1930,8 @@ def profile_page(req):
                 cls="dashboard-grid staff-dashboard-grid",
             ),
             P(t("staff_profile_help", lang), cls="staff-profile-note"),
+            _password_form(lang),
+            (_ai_switch(user, lang) if user.get("role") == "admin" else ""),
             cls="page-content",
         )
         return app_shell(content, user=user, active=None, lang=lang, current_path="/app/profile")
@@ -1945,10 +1984,45 @@ def profile_page(req):
             H2("Badges", style="font-size:16px; margin:24px 0 12px;"),
             Div(*[badge_card(b) for b in badges], cls="badges-grid"),
         ) if badges else ""),
+        _password_form(lang),
 
         cls="page-content",
     )
     return app_shell(content, user=user, active=None, lang=lang, current_path="/app/profile")
+
+
+@app.post("/app/profile/password")
+async def change_password(req):
+    user, redir = _require_login(req)
+    if redir:
+        return redir
+    form = await req.form()
+    current = str(form.get("current_password", ""))
+    new_password = str(form.get("new_password", ""))
+    if account_auth.password_policy_error(new_password) or not _verify_user_password(current, user.get("password_hash")):
+        return RedirectResponse("/app/profile?password=rejected", status_code=303)
+    import sqlalchemy as sa
+    with db.begin() as conn:
+        conn.execute(
+            sa.text(f"UPDATE {db.S}.users SET password_hash = :p WHERE id = :id"),
+            {"p": _hash_pw(new_password), "id": user["id"]},
+        )
+    return RedirectResponse("/app/profile?password=updated", status_code=303)
+
+
+@app.post("/app/admin/ai")
+async def save_ai_switch(req):
+    user, redir = _require_login(req)
+    if redir:
+        return redir
+    if user.get("role") != "admin":
+        return RedirectResponse("/app/profile", status_code=303)
+    form = await req.form()
+    with db.begin() as conn:
+        eu_llm.set_assistant_enabled(conn, bool(form.get("enabled")))
+        db.audit(conn, actor_id=user["id"], action="ai_assistant.updated", target_type="organisation",
+                 target_id=1, details={"enabled": bool(form.get("enabled"))})
+    return RedirectResponse("/app/profile?ai=saved", status_code=303)
 
 
 # ---------------------------------------------------------------------------
@@ -2633,7 +2707,7 @@ def invitation_page(req, token: str):
             Input(type="hidden", name="token", value=token),
             Input(name="display_name", placeholder="Name", required=True, cls="form-input"),
             Input(name="email", type="email", value=invite["email"], readonly=True, cls="form-input"),
-            Input(name="password", type="password", minlength=10, required=True, placeholder="Password (10+ characters)", cls="form-input"),
+            Input(name="password", type="password", minlength=account_auth.MIN_PASSWORD_LENGTH, required=True, placeholder="Password (12+ characters)", cls="form-input"),
             Button("Accept invitation", type="submit", cls="btn btn-primary btn-block"),
             method="post", action="/invite/accept",
         ),
@@ -2648,7 +2722,7 @@ async def accept_invitation(req):
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     name = str(form.get("display_name", "")).strip()
     password = str(form.get("password", ""))
-    if not name or len(password) < 10:
+    if not name or account_auth.password_policy_error(password):
         return RedirectResponse(f"/invite/{token}", status_code=303)
     import sqlalchemy as sa
     with db.begin() as conn:
@@ -3033,7 +3107,7 @@ def course_strategy(req, course_id: int):
         draft_cards.append(Div(
             Div(
                 Span(draft["draft_type"].replace("_", " ").title(), cls="role-pill"),
-                Span((draft.get("generation_source") or "template").upper(), cls="role-pill"),
+                Span("AI-ga loodud" if (draft.get("generation_source") or "") == "llm" else (draft.get("generation_source") or "template").upper(), cls="role-pill"),
                 Span(draft["status"].title(), cls="status-pill"), cls="course-meta",
             ),
             H3(draft_heading or "Generated material"),
@@ -3058,6 +3132,7 @@ def course_strategy(req, course_id: int):
                 name="question_source", cls="form-input",
             ),
             P(t("question_source_help", lang), cls="page-subtitle"),
+            _ai_usage_note(lang),
             Button(t("save_settings", lang), type="submit", cls="btn btn-primary"), method="post", action=f"/app/course/{course_id}/strategy", cls="strategy-form",
         ),
         H2(t("content_drafts", lang)),
@@ -3147,6 +3222,10 @@ async def generate_course_draft(req, course_id: int):
         if not payload:
             return RedirectResponse(f"/app/course/{course_id}/strategy?error=No+visualization+template+for+this+lesson", status_code=303)
     elif kind == "quiz_variant" and settings["question_source"] == "llm_reviewed":
+        with db.connect() as conn:
+            ai_on = eu_llm.assistant_enabled(conn)
+        if not ai_on:
+            return RedirectResponse(f"/app/course/{course_id}/strategy?error=AI+assistant+is+turned+off", status_code=303)
         gate = byok.begin_query(req.session)
         if gate.blocked:
             return RedirectResponse(f"/app/course/{course_id}/strategy?error=AI+question+generation+is+not+configured", status_code=303)
@@ -3158,6 +3237,7 @@ async def generate_course_draft(req, course_id: int):
             payload = await question_generation.generate_question_set(
                 gate.llm, lesson_by_lang, requested_level, teacher_guidance,
                 curriculum_context, required_languages,
+                redact_names=(user.get("display_name") or "", user.get("email") or ""),
             )
         except Exception:
             return RedirectResponse(f"/app/course/{course_id}/strategy?error=AI+question+generation+failed+validation", status_code=303)

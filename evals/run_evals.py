@@ -116,12 +116,12 @@ def _text_content(response: Any) -> str:
 
 
 def _model_config() -> dict[str, str]:
-    provider = (os.getenv("MODEL_PROVIDER") or "xai").lower()
-    model = os.getenv("DEFAULT_MODEL") or llm_factory.house_model(provider)
-    judge_provider = (os.getenv("EVAL_JUDGE_PROVIDER") or "openai").lower()
-    judge_model = os.getenv("EVAL_JUDGE_MODEL") or os.getenv("JUDGE_LLM")
-    if not judge_model:
-        judge_model = "gpt-5.1" if judge_provider == "openai" else llm_factory.house_model(judge_provider)
+    provider = (os.getenv("MODEL_PROVIDER") or "mistral").lower()
+    model = os.getenv("MISTRAL_MODEL") or os.getenv("DEFAULT_MODEL") or llm_factory.house_model(provider)
+    judge_provider = (os.getenv("EVAL_JUDGE_PROVIDER") or "mistral").lower()
+    judge_model = os.getenv("EVAL_JUDGE_MODEL") or os.getenv("MISTRAL_MODEL") or os.getenv("JUDGE_LLM")
+    if not judge_model or judge_model.startswith(("gpt-", "grok", "claude")):
+        judge_model = llm_factory.house_model("mistral")
     return {
         "provider": provider,
         "model": model,

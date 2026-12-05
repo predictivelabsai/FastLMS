@@ -289,9 +289,11 @@ Generation uses the shared LangChain BYOK gate:
    allowance; or
 3. refuse generation with a configuration message when neither is available.
 
-The provider factory supports OpenAI, xAI, Anthropic and optional Google
-Gemini integrations. The successful query is counted only after the validated
-draft is stored.
+The provider factory accepts only EU-hosted Mistral. xAI, OpenAI, Anthropic
+and Google are refused before a client is built. Prompts are stripped of
+email addresses and the signed-in person's name. The successful query is
+counted only after the validated draft is stored. Drafts from the model are
+labelled **AI-ga loodud** and stay pending until a human author approves them.
 
 ## Question selection and fallback
 
@@ -450,12 +452,12 @@ Relevant environment variables include:
 |---|---|
 | `DB_URL` | PostgreSQL connection URL |
 | `DB_SCHEMA` | Schema name; defaults to `fastlms` |
-| `MODEL_PROVIDER` / `LLM_PROVIDER` | Deployment LLM provider |
-| `MODEL_NAME` | Deployment model override |
-| `OPENAI_API_KEY` | OpenAI deployment key |
-| `XAI_API_KEY` | xAI text and voice key |
-| `ANTHROPIC_API_KEY` | Anthropic deployment key |
-| `GOOGLE_API_KEY` | Optional Gemini key |
+| `MODEL_PROVIDER` | Must be `mistral` for tutor and authoring calls |
+| `MISTRAL_API_KEY` | EU Mistral La Plateforme key. Never commit it |
+| `MISTRAL_BASE_URL` | Default `https://api.mistral.ai/v1`; override only with an EU Mistral host |
+| `MISTRAL_MODEL` | Default `mistral-small-latest` |
+| `AI_ASSISTANT_ENABLED` | Deployment kill-switch. `false` stops tutor and authoring calls |
+| `XAPI_LRS_ENDPOINT` | Optional LRS baked into exported xAPI packages |
 | `BYOK_DB` | Persistent BYOK credential/quota store |
 | `BYOK_ENCRYPTION_KEY` | Encryption key for stored BYOK credentials |
 | `BYOK_FREE_QUERY_LIMIT` | Deployment-funded query allowance |

@@ -132,15 +132,19 @@ async def generate_question_set(
     teacher_guidance: str = "",
     curriculum_context: dict[str, Any] | None = None,
     required_languages: tuple[str, ...] | list[str] | None = None,
+    redact_names: tuple[str, ...] | list[str] = (),
 ) -> dict[str, Any]:
     """Generate and validate one multilingual question set via LangChain."""
+    from eu_llm import redact_personal_data
+
     structured_model = model.with_structured_output(GeneratedQuestionSet)
+    prompt = redact_personal_data(generation_prompt(
+        lesson_by_lang, difficulty_level, teacher_guidance,
+        curriculum_context, required_languages,
+    ), redact_names)
     result = await structured_model.ainvoke([
         SystemMessage(content=GENERATOR_SYSTEM_PROMPT),
-        HumanMessage(content=generation_prompt(
-            lesson_by_lang, difficulty_level, teacher_guidance,
-            curriculum_context, required_languages,
-        )),
+        HumanMessage(content=prompt),
     ])
     validated = result if isinstance(result, GeneratedQuestionSet) else GeneratedQuestionSet.model_validate(result)
     return validated.model_dump()

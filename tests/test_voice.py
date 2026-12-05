@@ -1,6 +1,5 @@
 """Voice tutor security, prompt grounding, and client wiring regressions."""
 
-import asyncio
 import os
 import tempfile
 from pathlib import Path
@@ -38,44 +37,16 @@ def test_voice_prompt_is_role_aware_language_aware_and_thread_grounded():
     assert "Vasta eesti keeles" in prompt
 
 
-def test_xai_client_secret_request_is_short_lived_and_server_authenticated(monkeypatch):
-    captured = {}
-
-    class FakeResponse:
-        def raise_for_status(self):
-            return None
-
-        def json(self):
-            return {"value": "temporary-browser-secret"}
-
-    class FakeClient:
-        def __init__(self, **kwargs):
-            captured["client"] = kwargs
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_args):
-            return None
-
-        async def post(self, url, **kwargs):
-            captured["url"] = url
-            captured["request"] = kwargs
-            return FakeResponse()
-
-    monkeypatch.setattr(voice.httpx, "AsyncClient", FakeClient)
-    result = asyncio.run(voice._create_client_secret("server-only-api-key"))
-
-    assert result == "temporary-browser-secret"
-    assert captured["url"].endswith("/v1/realtime/client_secrets")
-    assert captured["request"]["headers"]["Authorization"] == "Bearer server-only-api-key"
-    assert captured["request"]["json"] == {"expires_after": {"seconds": 300}}
+def test_voice_session_route_does_not_call_a_us_provider():
+    source = Path("voice.py").read_text(encoding="utf-8")
+    assert "api.x.ai" not in source
+    assert "XAI_API_KEY" not in source
+    assert "non-EU provider" in source
 
 
-def test_voice_browser_uses_ephemeral_secret_and_current_audio_contract():
+def test_voice_browser_does_not_open_a_us_realtime_socket():
     source = Path("static/voice.js").read_text()
-    assert "xai-client-secret.${session.client_secret}" in source
-    assert 'turn_detection: {type: "server_vad"}' in source
-    assert 'transcription: {model: "grok-transcribe"}' in source
+    assert "api.x.ai" not in source
+    assert "xai-client-secret" not in source
     assert "XAI_API_KEY" not in source
     assert "voice-sonogram" not in source  # Web uses semantic voice-wave classes.
