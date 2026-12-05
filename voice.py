@@ -1,12 +1,9 @@
-"""Authenticated xAI Realtime voice sessions for the FastLearn tutor."""
+"""Voice session route. Realtime voice to non-EU providers is disabled."""
 
 from __future__ import annotations
 
-import logging
-import os
 from collections.abc import Callable
 
-import httpx
 from starlette.responses import JSONResponse
 
 import db
@@ -14,10 +11,6 @@ from components.i18n import prompt_language_directive
 from learning_chat import CHAT_FEEDBACK_RULE
 
 
-log = logging.getLogger(__name__)
-
-DEFAULT_VOICE_MODEL = "grok-voice-think-fast-2.0"
-DEFAULT_VOICE_ID = "eve"
 SUPPORTED_LANGUAGES = {"en", "et", "lt", "es"}
 
 
@@ -60,21 +53,6 @@ def _voice_instructions(user: dict, chat_session: dict, history: list[dict], lan
     )
 
 
-async def _create_client_secret(api_key: str) -> str:
-    """Create the short-lived client credential recommended for xAI voice clients."""
-    async with httpx.AsyncClient(timeout=15) as client:
-        response = await client.post(
-            "https://api.x.ai/v1/realtime/client_secrets",
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            json={"expires_after": {"seconds": 300}},
-        )
-        response.raise_for_status()
-        value = str(response.json().get("value") or "")
-        if not value:
-            raise RuntimeError("xAI did not return a realtime client secret")
-        return value
-
-
 def register_voice_routes(app, get_session_user: Callable):
     """Register session-authenticated voice setup and transcript persistence routes."""
 
@@ -93,29 +71,14 @@ def register_voice_routes(app, get_session_user: Callable):
             lang = "en"
         with db.connect() as conn:
             chat_session = db.get_chat_session(conn, user["id"], chat_id)
-            history = db.get_chat_history(
-                conn, user["id"], limit=20, session_id=chat_id
-            ) if chat_session else []
-            context = (chat_session or {}).get("context") or {}
-            curriculum = db.curriculum_context_for_lesson(
-                conn, int(context["lesson_id"])
-            ) if context.get("lesson_id") else None
         if not chat_session:
             return JSONResponse({"error": "Chat not found."}, status_code=404)
-        api_key = os.environ.get("XAI_API_KEY", "")
-        if not api_key:
-            return JSONResponse({"error": "Voice is not configured."}, status_code=503)
-        try:
-            client_secret = await _create_client_secret(api_key)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("xAI voice session setup failed: %s", type(exc).__name__)
-            return JSONResponse({"error": "Voice is temporarily unavailable."}, status_code=502)
         response = JSONResponse({
-            "client_secret": client_secret,
-            "model": os.environ.get("XAI_VOICE_MODEL", DEFAULT_VOICE_MODEL),
-            "voice": os.environ.get("XAI_VOICE_ID", DEFAULT_VOICE_ID),
-            "instructions": _voice_instructions(user, chat_session, history, lang, curriculum),
-        })
+            "error": (
+                "Voice tutoring is disabled because it would send conversation and course "
+                "data to a non-EU provider. Use the text tutor, which calls EU-hosted Mistral."
+            ),
+        }, status_code=410)
         response.headers["Cache-Control"] = "no-store"
         return response
 

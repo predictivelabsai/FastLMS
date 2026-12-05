@@ -6,6 +6,7 @@ from __future__ import annotations
 import html
 import re
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -208,7 +209,7 @@ def build() -> None:
         with tempfile.NamedTemporaryFile("w", suffix=".html", prefix="fastlearn-guide-", dir=DOCS, encoding="utf-8", delete=False) as handle:
             handle.write(output_html)
             temporary = Path(handle.name)
-        subprocess.run(["weasyprint", str(temporary), str(OUTPUT)], cwd=DOCS, check=True)
+        subprocess.run([sys.executable, "-m", "weasyprint", str(temporary), str(OUTPUT)], cwd=DOCS, check=True)
     finally:
         if temporary and temporary.exists():
             temporary.unlink()

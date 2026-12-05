@@ -4,7 +4,7 @@ One vendored package, copied into each product, providing:
 
   - a per-organization free-query gate (lifetime limit on the deployment key),
   - encrypted per-organization storage of the org's own LLM API key,
-  - a LangChain chat-model factory (xAI / OpenAI / Anthropic / Google) used for
+  - a LangChain chat-model factory for EU-hosted Mistral used for
     both the house key and BYOK keys, and
   - self-registering ``/byok`` settings routes + reusable UI fragments.
 

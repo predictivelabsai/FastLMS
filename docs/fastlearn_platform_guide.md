@@ -118,6 +118,8 @@ Students learn through a conversation that keeps lessons, questions, visual expl
 
 After login, a student lands in **New Chat**. The opening message asks what the student would like to learn and presents the complete course catalogue as lettered choices. Select a visible option or reply with its letter, such as `A`.
 
+**AI usage note:** the AI is an assistant only. A human author reviews and approves all content before publication. The tutor runs on EU-hosted Mistral and does not send learner data to a US language-model provider.
+
 The selected course, lesson content, quiz choices and feedback all appear in the same conversation. Chat history is saved in the left rail, and **+ New Chat** starts a separate learning conversation.
 
 ### 4.2 Browse the catalogue
@@ -342,7 +344,11 @@ A teacher may request generated material for a selected lesson. FastLearn produc
 - extension lesson drafts for learners ready to move further;
 - English, Estonian, Lithuanian and Spanish versions.
 
-Generated material always starts as **Pending**. Before approval, the teacher should verify factual accuracy, difficulty, age appropriateness, wording, translations and that the correct answer appears exactly among the answer options. Only approved variants become lessons or quiz questions.
+Generated material always starts as **Pending** and is labelled **AI-ga loodud**. Before approval, the teacher should verify factual accuracy, difficulty, age appropriateness, wording, translations and that the correct answer appears exactly among the answer options. Only approved variants become lessons or quiz questions.
+
+**AI usage note:** the AI is an assistant only. A human author reviews and approves all content before publication. An administrator can turn the assistant off for the organisation.
+
+From the course page a teacher can export one ZIP: SCORM 1.2, xAPI/cmi5, or an offline web package. The file contains the course text, media, navigation and tests and does not call back to fastlearn.school.
 
 ### 5.7 Review learner progress and time
 
@@ -444,7 +450,7 @@ Passwords, OAuth credentials and recovery tokens must never be exposed in learni
 
 ### A.2 Chat, visuals and activity delivery
 
-Chat responses use server-sent events. Markdown headings, lists, examples and code are converted to safe HTML before insertion so learners never see raw formatting syntax.
+Chat responses use server-sent events. Markdown headings, lists, examples and code are converted to safe HTML before insertion so learners never see raw formatting syntax. Tutor and authoring calls use EU-hosted Mistral (`MISTRAL_API_KEY`, default endpoint `https://api.mistral.ai/v1`). US language-model providers are disabled.
 
 Interactive lesson visuals are generated from allow-listed Plotly templates. Model output selects a bounded visual specification and never sends executable JavaScript to the browser. Every visual includes a plain-language description and accessible data table.
 

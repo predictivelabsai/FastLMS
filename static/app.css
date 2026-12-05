@@ -779,6 +779,16 @@ a:hover { text-decoration: underline; }
     font-size: 15px;
 }
 
+.ai-usage-note {
+    margin: 0;
+    padding: 10px 24px;
+    background: #f4f0ff;
+    color: var(--ink-muted, #3f3a32);
+    font-size: 13px;
+    line-height: 1.45;
+    border-bottom: 1px solid var(--line);
+}
+
 .chat-new-button {
     padding: 7px 11px;
     border: 1px solid var(--line);

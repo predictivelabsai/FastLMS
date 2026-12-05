@@ -27,7 +27,7 @@ The walkthrough shows FastLearn v1.4.0 in English. Interface and catalogue conte
 - **Course management** — courses, modules, lessons with markdown content and embedded video
 - **Quizzes** — multiple-choice with auto-grading, pass thresholds, explanations, and XP rewards
 - **Progress tracking** — per-lesson completion, per-course percentage bars, dashboard overview
-- **Chat-first learning** — persistent conversations for course choice, lessons, quizzes, language practice, and open tutoring, with SSE responses from Grok / OpenAI / Claude
+- **Chat-first learning** — persistent conversations for course choice, lessons, quizzes, language practice, and open tutoring, with SSE responses from EU-hosted Mistral
 - **Discussions** — per-lesson threaded comments
 - **Role-based access** — one administrator, scoped teachers, and students
 - **Team and assignments** — Postmark invitations, course grants, and visible Assigned tags
@@ -64,7 +64,7 @@ For schools/colleges, not just self-serve courses. Admin/teacher pages under **/
 - **Light theme** — calm violet palette, Inter font, CSS custom properties
 - **Server-side rendering** — all UI generated in Python, HTMX for partial updates
 - **PostgreSQL** — full schema with courses, users, progress, interactivity, chat history
-- **Multi-provider AI** — pluggable LLM backend (X.AI Grok, OpenAI, Anthropic Claude)
+- **EU AI assistant** — Mistral on La Plateforme (EU). US LLM providers are disabled for tutor and authoring calls
 - **Language engine** — checked-in multilingual frequency data with deterministic spaced-recall scheduling and per-learner review state
 
 ## Quick start
@@ -89,8 +89,8 @@ Edit `.env` with your database URL and LLM API key:
 
 ```
 DB_URL=postgresql://user:pass@localhost:5432/mydb
-MODEL_PROVIDER=xai
-XAI_API_KEY=xai-...
+MODEL_PROVIDER=mistral
+MISTRAL_API_KEY=...
 ```
 
 ### 3. Seed demo data
@@ -214,13 +214,9 @@ Activity on consecutive days increments the streak counter. Missing a day resets
 
 ## New Chat workspace
 
-The chat supports three LLM providers via environment variables:
+The tutor and authoring assistant call EU-hosted Mistral. Set `MODEL_PROVIDER=mistral`, `MISTRAL_API_KEY`, and optionally `MISTRAL_MODEL` (default `mistral-small-latest`). `MISTRAL_BASE_URL` defaults to `https://api.mistral.ai/v1`. xAI, OpenAI, Anthropic and other US LLM hosts are refused before a request is sent. `AI_ASSISTANT_ENABLED=false` turns the assistant off for the deployment, and an administrator can also switch it off in the app.
 
-| Provider | `MODEL_PROVIDER` | `DEFAULT_MODEL` | API Key Var |
-|----------|-----------------|-----------------|-------------|
-| X.AI (Grok) | `xai` | `grok-4-1-fast-reasoning` | `XAI_API_KEY` |
-| OpenAI | `openai` | `gpt-4o` | `OPENAI_API_KEY` |
-| Anthropic | `anthropic` | `claude-sonnet-4-6` | `ANTHROPIC_API_KEY` |
+**AI usage note:** the AI is an assistant only. A human author reviews and approves all content before publication. AI drafts are labelled **AI-ga loodud**.
 
 Students land in chat after signing in. Course, lesson, adaptive quiz, and language-learning choices appear as clickable chat responses and also accept typed answers such as `A` or `B`. Open-ended tutor responses receive the active lesson context. Conversation history and guided-learning state are persisted per user and thread.
 
@@ -235,6 +231,9 @@ Supported lessons attach a curated interactive visualization to the streamed exp
 | `GET /app/dashboard` | Optional progress dashboard (courses, stats, badges) |
 | `GET /app/courses` | Browse all published courses |
 | `GET /app/course/{slug}` | Course detail with module/lesson sidebar |
+| `GET /app/course/{id}/export/scorm12` | One SCORM 1.2 ZIP (text, media, navigation, tests) |
+| `GET /app/course/{id}/export/xapi` | One xAPI/cmi5 ZIP (`tincan.xml` and `cmi5.xml`) |
+| `GET /app/course/{id}/export/web` | One offline web ZIP opened from `index.html` |
 | `POST /app/course/{id}/clone` | Clone a protected admin default into a teacher-owned draft |
 | `POST /app/course/{slug}/enrol` | Enrol in a course |
 | `GET /app/lesson/{id}` | Lesson view (markdown, video, actions) |

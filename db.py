@@ -594,6 +594,13 @@ CREATE TABLE IF NOT EXISTS {SCHEMA}.chat_messages (
 
 ALTER TABLE {SCHEMA}.chat_messages ADD COLUMN IF NOT EXISTS session_id VARCHAR(36);
 
+-- Organisation switch for the EU Mistral assistant. One row, id = 1.
+CREATE TABLE IF NOT EXISTS {SCHEMA}.ai_assistant_settings (
+    id              INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled         BOOLEAN NOT NULL DEFAULT true,
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_lessons_module ON {SCHEMA}.lessons(module_id, order_idx);
 CREATE INDEX IF NOT EXISTS idx_modules_course ON {SCHEMA}.modules(course_id, order_idx);

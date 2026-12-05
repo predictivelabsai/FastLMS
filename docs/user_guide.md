@@ -10,9 +10,7 @@ Visit the FastLMS URL to see the landing page. Click **Get Started** to create a
 
 ### 2. Sign In
 
-Enter your email and password. Demo accounts are available after seeding:
-- **Student**: `student@fastlms.dev` / `admin`
-- **Instructor**: `instructor@fastlms.dev` / `admin`
+Enter your email and password. New passwords must be at least 12 characters. Create an account from **Get Started**, or ask an administrator to invite you. Do not share passwords in documentation or tickets.
 
 ![Login](../screenshots/02-login.png)
 
@@ -117,6 +115,8 @@ Click your name in the bottom-left to view your profile. It shows all your stats
 
 Click **AI Tutor** in the left nav or the **AI Tutor** button on any lesson. The chat opens with lesson context loaded — the AI knows what you're studying and can explain concepts, answer questions, and walk you through problems.
 
+**AI usage note:** the AI is an assistant only. A human author reviews and approves all content before publication. Generated drafts are labelled **AI-ga loodud** until a teacher approves them. The assistant calls EU-hosted Mistral and can be turned off by an administrator. See [AI assistant](ai_assistant.md).
+
 Messages stream in real-time via SSE. Chat history is saved per lesson so you can pick up where you left off.
 
 ![Chat](../screenshots/12-chat.png)
@@ -131,6 +131,7 @@ Sign in with an instructor account and click **Manage Courses** in the left nav.
 - View all courses (published and draft)
 - Create new courses with the **+ New Course** button
 - Use the **Course Configuration** page (`/app/configure`) to add subjects, modules, and lessons through a guided form
+- On a course page, choose **Export SCORM 1.2**, **Export xAPI**, or **Download course (ZIP)**. Each download is one file containing the text, media, navigation and tests. The package does not call back to fastlearn.school. See the [SCORM and xAPI test protocol](scorm_xapi_test_protocol.md).
 
 ### Course Configuration
 

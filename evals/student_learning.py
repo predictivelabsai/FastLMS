@@ -182,16 +182,22 @@ def run_live_checks(base_url: str) -> list[dict[str, Any]]:
 
 
 def judge_explanation(case: dict[str, Any]) -> dict[str, Any]:
-    """Score a free-text response with the configured LangChain OpenAI model."""
-    api_key = os.getenv("OPENAI_API_KEY", "")
-    if not api_key:
-        return {"id": case["id"], "skipped": True, "detail": "OPENAI_API_KEY is not configured"}
+    """Score a free-text response with the EU Mistral judge. US judges are refused."""
+    from byok import llm as llm_factory
+    from eu_llm import EuLlmError
+
+    provider = (os.getenv("EVAL_JUDGE_PROVIDER") or "mistral").lower()
+    api_key = llm_factory.house_key(provider)
+    if provider != "mistral" or not api_key:
+        return {"id": case["id"], "skipped": True, "detail": "MISTRAL_API_KEY is not configured for the EU judge"}
 
     from langchain_core.messages import HumanMessage, SystemMessage
-    from langchain_openai import ChatOpenAI
 
-    model_name = os.getenv("JUDGE_LLM", "gpt-5.1")
-    model = ChatOpenAI(model=model_name, api_key=api_key, temperature=0, timeout=60, max_retries=2)
+    model_name = os.getenv("EVAL_JUDGE_MODEL") or os.getenv("MISTRAL_MODEL") or "mistral-small-latest"
+    try:
+        model = llm_factory.build_chat_model(provider, api_key, model_name, temperature=0, streaming=False)
+    except EuLlmError as exc:
+        return {"id": case["id"], "skipped": True, "detail": str(exc)}
     structured_model = model.with_structured_output(JudgeVerdict, method="json_schema")
     payload = {
         "language": case["language"],

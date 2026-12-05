@@ -62,14 +62,16 @@ def register_routes(rt, config) -> None:
         return _render(session, ui.settings_card(used, lim, has, prov, saved=bool(saved)))
 
     @rt("/byok/save", methods=["POST"])
-    def byok_save(session, provider: str = "xai", api_key: str = "", model: str = ""):
+    def byok_save(session, provider: str = "mistral", api_key: str = "", model: str = ""):
         org = get_org(session)
         if not org:
             return RedirectResponse("/", status_code=303)
         api_key = (api_key or "").strip()
+        provider = (provider or "mistral").strip().lower()
+        if provider != "mistral":
+            return RedirectResponse("/byok?saved=0", status_code=303)
         if api_key:
-            store.set_key(str(org), (provider or "xai").strip().lower(), api_key,
-                          (model or "").strip() or None)
+            store.set_key(str(org), provider, api_key, (model or "").strip() or None)
         return RedirectResponse("/byok?saved=1", status_code=303)
 
     @rt("/byok/remove", methods=["POST"])

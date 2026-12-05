@@ -31,7 +31,7 @@ def settings_card(used: int, limit: int, has_key: bool, provider: str | None,
                   saved: bool = False):
     remaining = max(0, limit - used)
     opts = [
-        Option(spec["label"], value=pid, selected=(pid == (provider or "xai")))
+        Option(spec["label"], value=pid, selected=(pid == (provider or "mistral")))
         for pid, spec in llm.PROVIDERS.items()
     ]
 
@@ -52,7 +52,7 @@ def settings_card(used: int, limit: int, has_key: bool, provider: str | None,
         Label("Provider"),
         Select(*opts, name="provider"),
         Label("API key"),
-        Input(name="api_key", type="password", placeholder="xai-… / sk-… ",
+        Input(name="api_key", type="password", placeholder="Mistral API key",
               autocomplete="off"),
         Label("Model (optional)"),
         Input(name="model", placeholder="leave blank for the provider default"),
@@ -67,9 +67,10 @@ def settings_card(used: int, limit: int, has_key: bool, provider: str | None,
     children = [
         Style(BYOK_CSS),
         Div(H3("Bring your own API key"), cls="card-header"),
-        P("Add your organization's own LLM API key to unlock unlimited AI. "
+        P("Add your organization's own EU Mistral API key to unlock unlimited AI. "
+          "Keys for US-hosted providers are not accepted. "
           "Your key is encrypted at rest and used only within your workspace. "
-          "New workspaces get a few free queries on the shared key first."),
+          "New workspaces get a few free queries on the shared EU key first."),
         status,
         save_form,
     ]

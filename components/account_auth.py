@@ -36,6 +36,14 @@ AUTH_CSS = """
 GOOGLE_ICON = """<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.91c1.7-1.57 2.69-3.88 2.69-6.62z" fill="#4285F4"/><path d="M9 18c2.43 0 4.47-.81 5.96-2.18l-2.91-2.26c-.81.54-1.84.86-3.05.86-2.34 0-4.33-1.58-5.04-3.71H.96v2.33A9 9 0 0 0 9 18z" fill="#34A853"/><path d="M3.96 10.71A5.4 5.4 0 0 1 3.68 9c0-.59.1-1.17.28-1.71V4.96H.96A9 9 0 0 0 0 9c0 1.45.35 2.83.96 4.04l3-2.33z" fill="#FBBC05"/><path d="M9 3.58c1.32 0 2.51.45 3.44 1.35l2.58-2.58A8.64 8.64 0 0 0 9 0 9 9 0 0 0 .96 4.96l3 2.33C4.67 5.16 6.66 3.58 9 3.58z" fill="#EA4335"/></svg>"""
 
 SIGNUP_ROLES = ("student", "teacher")
+MIN_PASSWORD_LENGTH = 12
+
+
+def password_policy_error(password: str | None) -> str | None:
+    """Return an error when a new password is shorter than the published minimum."""
+    if len(password or "") < MIN_PASSWORD_LENGTH:
+        return f"Use a password of at least {MIN_PASSWORD_LENGTH} characters."
+    return None
 
 
 def normalize_signup_role(value) -> str:
@@ -139,7 +147,7 @@ def auth_modal(app_name: str, lang: str = "en"):
                     Div("or", cls="auth-divider"),
                     Input(name="name", placeholder="Name", autocomplete="name", required=True, cls="auth-field"),
                     Input(name="email", type="email", placeholder=t("email", lang), autocomplete="email", required=True, cls="auth-field"),
-                    Input(name="password", type="password", placeholder=f"{t('password', lang)} (10+)", autocomplete="new-password", minlength="10", required=True, cls="auth-field"),
+                    Input(name="password", type="password", placeholder=f"{t('password', lang)} (12+)", autocomplete="new-password", minlength="12", required=True, cls="auth-field"),
                     Button(t("register", lang), type="submit", cls="auth-submit"),
                     onsubmit="event.preventDefault();authPost('/auth/local/register',this.id,'auth-register-msg')",
                     id="auth-register-form",
@@ -264,8 +272,8 @@ class AccountStore:
     def register(self, email, password, name, role="student"):
         email, name = self._email(email), (name or "").strip()[:120]
         role = normalize_signup_role(role)
-        if not email or len(password or "") < 10:
-            return False, "Use a valid email and a password of at least 10 characters."
+        if not email or password_policy_error(password):
+            return False, f"Use a valid email and a password of at least {MIN_PASSWORD_LENGTH} characters."
         if not self._allowed_attempt(email, "register", 5, 3600):
             return False, "Too many attempts. Please try again later."
         now = int(time.time())
@@ -323,7 +331,7 @@ class AccountStore:
         self._send_action(email, row["name"], "Reset your password", "reset", token)
 
     def reset(self, token, password):
-        if len(password or "") < 10:
+        if password_policy_error(password):
             return False
         now = int(time.time())
         with self._db() as db:
@@ -395,7 +403,7 @@ def reset_page(token, error=""):
         Body(Div(
             H2("Choose a new password"), P(error, cls="auth-msg") if error else None,
             Form(Input(name="token", type="hidden", value=token),
-                 Input(name="password", type="password", minlength="10", required=True, placeholder="Password (minimum 10 characters)", cls="auth-field"),
+                 Input(name="password", type="password", minlength="12", required=True, placeholder="Password (minimum 12 characters)", cls="auth-field"),
                  Button("Reset password", type="submit", cls="auth-submit"),
                  method="post", action="/auth/local/reset"),
             cls="auth-dialog"), style="min-height:100vh;display:grid;place-items:center;background:#f8fafc"),
