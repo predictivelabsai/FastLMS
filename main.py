@@ -252,10 +252,12 @@ def _require_teacher(req):
 
 import activities
 import design
+import public_pages
 import security
 activities.register(app, _require_teacher)
 design.register(app, _require_teacher)
 security.register(app, _require_login)
+public_pages.register(app)
 
 
 def _password_form(lang: str):
