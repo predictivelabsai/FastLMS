@@ -23,6 +23,7 @@ import markdown as markdown_lib
 
 import activities
 import db
+import design
 
 ROOT = Path(__file__).resolve().parent
 PLAYER_DIR = ROOT / "static" / "package"
@@ -105,7 +106,16 @@ def load_course_document(conn, course_id: int, lang: str = "en") -> dict | None:
                 thresholds.append(int(quiz.get("pass_threshold") or 70))
                 for question in db.get_quiz_questions(conn, quiz["id"], lang=lang):
                     questions.append(activities.public_question(question))
-            body = render_markdown(lesson.get("content_md") or "")
+            authored = design.load_blocks(conn, lesson["id"])
+            if authored:
+                body = design.render_blocks(authored)
+                for block in authored:
+                    src = (block.get("payload") or {}).get("src") or ""
+                    blob = design.upload_bytes(src)
+                    if blob:
+                        assets[src] = blob
+            else:
+                body = render_markdown(lesson.get("content_md") or "")
             body = _bundle_static(body, assets)
             activity = lesson.get("activity_json")
             if isinstance(activity, str):
@@ -120,6 +130,11 @@ def load_course_document(conn, course_id: int, lang: str = "en") -> dict | None:
                 "aiGenerated": False,
             })
     safe_slug = re.sub(r"[^A-Za-z0-9_-]", "-", str(course.get("slug") or "course")).strip("-") or "course"
+    theme = design.clean_theme(course.get("theme_json") or {})
+    logo = theme.get("logo") or ""
+    logo_bytes = design.upload_bytes(logo)
+    if logo_bytes:
+        assets[logo] = logo_bytes
     return {
         "id": int(course["id"]),
         "slug": safe_slug,
@@ -131,6 +146,9 @@ def load_course_document(conn, course_id: int, lang: str = "en") -> dict | None:
         "activityId": f"urn:fastlearn:course:{safe_slug}",
         "lessons": lessons,
         "assets": assets,
+        "themeCss": design.theme_css(theme),
+        "logo": logo,
+        "layout": theme.get("layout") or "regular",
     }
 
 
@@ -264,6 +282,8 @@ def _course_js(document: dict, fmt: str, lrs: dict | None) -> str:
         "activityId": document["activityId"],
         "format": fmt,
         "lessons": document["lessons"],
+        "logo": document.get("logo") or "",
+        "layout": document.get("layout") or "regular",
     }
     lrs_js = "null"
     if fmt == "xapi" and lrs and lrs.get("endpoint"):
@@ -295,6 +315,8 @@ def build_package(document: dict, fmt: str, *, lrs: dict | None = None, extra_as
         raise ValueError(f"Unknown package format: {fmt}")
     player = (PLAYER_DIR / "player.js").read_text(encoding="utf-8")
     css = (PLAYER_DIR / "player.css").read_text(encoding="utf-8")
+    if document.get("themeCss"):
+        css += "\n" + str(document["themeCss"])
     assets = dict(document.get("assets") or {})
     assets.update(extra_assets or {})
     files = {

@@ -278,7 +278,7 @@ def sync_blocks(conn, lesson_id: int, content: str) -> list[dict]:
             INSERT INTO {db.S}.lesson_blocks (lesson_id, block_key, position, block_type, body)
             VALUES (:lesson, :key, :position, :kind, :body)
             ON CONFLICT (lesson_id, block_key) DO UPDATE
-            SET position = EXCLUDED.position, block_type = EXCLUDED.block_type, body = EXCLUDED.body
+            SET position = EXCLUDED.position, block_type = EXCLUDED.block_type, body = EXCLUDED.body, payload = NULL
         """), {"lesson": lesson_id, "key": block["block_key"], "position": block["position"],
                "kind": block["block_type"], "body": block["body"]})
     conn.execute(sa.text(f"""
@@ -441,6 +441,7 @@ def register(app, require_login):
         content = Div(
             H1(course["title"], cls="page-title"),
             P(t("collab_help", lang), cls="page-subtitle"),
+            A("Course theme", href=f"/app/author/theme/{course_id}"),
             (P(error, cls="form-error") if error else ""),
             H2(t("collab_roles", lang)),
             Ul(*[Li(f"{person['display_name']} ({person['email']}) — {person['role']}") for person in people]),
@@ -510,6 +511,7 @@ def register(app, require_login):
         content = Div(
             A(t("collab_back", lang), href=f"/app/collaborate/course/{lesson['course_id']}"),
             (A(" Scenario", href=f"/app/author/scenario/{lesson_id}") if can_edit(lesson.get("role")) else ""),
+            (A(" Blocks", href=f"/app/author/blocks/{lesson_id}") if can_edit(lesson.get("role")) else ""),
             H1(lesson["title"], cls="page-title"),
             P(t("collab_role_line", lang) + " " + lesson.get("role", ""), cls="page-subtitle"),
             (P(f"{t('collab_locked_by', lang)} {lock.get('holder_name', '')}", cls="form-error") if locked_out else
