@@ -18,3 +18,4 @@ evals/reports/*
 byok/byok.sqlite
 byok/*.sqlite
 data/*.sqlite
+data/uploads/

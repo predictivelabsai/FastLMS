@@ -251,7 +251,9 @@ def _require_teacher(req):
 
 
 import activities
+import design
 activities.register(app, _require_teacher)
+design.register(app, _require_teacher)
 
 
 def _password_form(lang: str):

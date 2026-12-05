@@ -482,10 +482,12 @@
       mainChildren.push(el("div", { class: "status", id: "status", text: ready() ? "Ready to report." : "Open every lesson and answer every question." }));
     }
 
-    var nav = el("nav", { "aria-label": "Lessons" }, [
-      el("h1", { text: course.title }),
+    if (course.layout) document.body.dataset.layout = course.layout;
+    var brand = [el("h1", { text: course.title })];
+    if (course.logo) brand.unshift(el("img", { src: course.logo, alt: course.title || "Course logo" }));
+    var nav = el("nav", { "aria-label": "Lessons" }, brand.concat([
       el("p", { text: course.description || "Text, media, navigation and tests in one package." }),
-    ].concat(navButtons));
+    ]).concat(navButtons));
     var main = el("main", { id: "lesson", class: "lesson", tabindex: "-1" }, mainChildren);
     main.dataset.lessonId = String(lesson.id);
     root.appendChild(el("a", { class: "skip", href: "#lesson", text: "Skip to lesson" }));
