@@ -22,8 +22,9 @@ def _request(*, host="lms.fastsme.com", language="", cookie=None, session=None):
 
 
 def test_supported_languages_and_negotiation():
-    assert SUPPORTED_LANGS == ("en", "et", "lt", "es")
+    assert SUPPORTED_LANGS == ("en", "et", "lt", "es", "ru")
     assert get_lang(_request(language="lt-LT,et;q=0.8,en;q=0.5")) == "lt"
+    assert get_lang(_request(language="ru-RU,en;q=0.5")) == "ru"
     assert get_lang(_request(language="es-ES,en;q=0.5")) == "es"
     assert get_lang(_request(language="en", cookie="et")) == "et"
     assert get_lang(_request(language="en", session={"lang": "lt"})) == "lt"
@@ -87,3 +88,14 @@ def test_every_interface_string_has_spanish_copy():
     from components.i18n import TEXT
 
     assert all(values.get("es") for values in TEXT.values())
+
+
+def test_russian_covers_every_ui_key_and_is_flagged_as_machine_translated():
+    import re
+    from components.i18n import LANG_META, TEXT
+
+    assert "машинный перевод" in LANG_META["ru"]["name"]
+    for key, values in TEXT.items():
+        assert values.get("ru"), key
+        for token in re.findall(r"\{[a-z_]+\}", values["en"]):
+            assert token in values["ru"], (key, token)
