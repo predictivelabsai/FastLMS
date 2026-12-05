@@ -509,6 +509,7 @@ def register(app, require_login):
         locked_out = can_edit(lesson.get("role")) and not lock.get("ok")
         content = Div(
             A(t("collab_back", lang), href=f"/app/collaborate/course/{lesson['course_id']}"),
+            (A(" Scenario", href=f"/app/author/scenario/{lesson_id}") if can_edit(lesson.get("role")) else ""),
             H1(lesson["title"], cls="page-title"),
             P(t("collab_role_line", lang) + " " + lesson.get("role", ""), cls="page-subtitle"),
             (P(f"{t('collab_locked_by', lang)} {lock.get('holder_name', '')}", cls="form-error") if locked_out else

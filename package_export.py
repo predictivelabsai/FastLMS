@@ -21,6 +21,7 @@ from xml.etree import ElementTree as ET
 import bleach
 import markdown as markdown_lib
 
+import activities
 import db
 
 ROOT = Path(__file__).resolve().parent
@@ -103,25 +104,19 @@ def load_course_document(conn, course_id: int, lang: str = "en") -> dict | None:
             if quiz:
                 thresholds.append(int(quiz.get("pass_threshold") or 70))
                 for question in db.get_quiz_questions(conn, quiz["id"], lang=lang):
-                    options = _options(question.get("options"))
-                    answer = str(question.get("correct_answer") or "")
-                    correct_index = options.index(answer) if answer in options else 0
-                    questions.append({
-                        "id": str(question["id"]),
-                        "text": str(question.get("question_text") or ""),
-                        "options": options,
-                        "correctIndex": correct_index,
-                        "explanation": str(question.get("explanation") or ""),
-                        "aiGenerated": question.get("source_type") == "llm",
-                    })
+                    questions.append(activities.public_question(question))
             body = render_markdown(lesson.get("content_md") or "")
             body = _bundle_static(body, assets)
+            activity = lesson.get("activity_json")
+            if isinstance(activity, str):
+                activity = json.loads(activity)
             lessons.append({
                 "id": str(lesson["id"]),
                 "module": module.get("title") or "",
                 "title": lesson.get("title") or "Lesson",
                 "html": body,
                 "questions": questions,
+                "scenario": activity if isinstance(activity, dict) and activity.get("kind") == "scenario" else None,
                 "aiGenerated": False,
             })
     safe_slug = re.sub(r"[^A-Za-z0-9_-]", "-", str(course.get("slug") or "course")).strip("-") or "course"
