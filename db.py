@@ -601,6 +601,95 @@ CREATE TABLE IF NOT EXISTS {SCHEMA}.ai_assistant_settings (
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- One tenant per customer. Authors outside the organisation cannot see its courses.
+CREATE TABLE IF NOT EXISTS {SCHEMA}.organisations (
+    id              SERIAL PRIMARY KEY,
+    name            TEXT NOT NULL,
+    slug            TEXT UNIQUE NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS {SCHEMA}.organisation_members (
+    organisation_id INTEGER NOT NULL REFERENCES {SCHEMA}.organisations(id) ON DELETE CASCADE,
+    user_id         INTEGER NOT NULL REFERENCES {SCHEMA}.users(id) ON DELETE CASCADE,
+    org_role        TEXT NOT NULL DEFAULT 'member',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (organisation_id, user_id)
+);
+
+ALTER TABLE {SCHEMA}.users ADD COLUMN IF NOT EXISTS organisation_id INTEGER REFERENCES {SCHEMA}.organisations(id);
+ALTER TABLE {SCHEMA}.courses ADD COLUMN IF NOT EXISTS organisation_id INTEGER REFERENCES {SCHEMA}.organisations(id);
+
+CREATE TABLE IF NOT EXISTS {SCHEMA}.course_roles (
+    course_id       INTEGER NOT NULL REFERENCES {SCHEMA}.courses(id) ON DELETE CASCADE,
+    user_id         INTEGER NOT NULL REFERENCES {SCHEMA}.users(id) ON DELETE CASCADE,
+    role            TEXT NOT NULL,
+    granted_by      INTEGER REFERENCES {SCHEMA}.users(id) ON DELETE SET NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (course_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS {SCHEMA}.lesson_blocks (
+    id              SERIAL PRIMARY KEY,
+    lesson_id       INTEGER NOT NULL REFERENCES {SCHEMA}.lessons(id) ON DELETE CASCADE,
+    block_key       TEXT NOT NULL,
+    position        INTEGER NOT NULL DEFAULT 0,
+    block_type      TEXT NOT NULL DEFAULT 'text',
+    body            TEXT NOT NULL DEFAULT '',
+    UNIQUE (lesson_id, block_key)
+);
+
+CREATE TABLE IF NOT EXISTS {SCHEMA}.lesson_locks (
+    lesson_id       INTEGER PRIMARY KEY REFERENCES {SCHEMA}.lessons(id) ON DELETE CASCADE,
+    user_id         INTEGER NOT NULL REFERENCES {SCHEMA}.users(id) ON DELETE CASCADE,
+    acquired_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at      TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS {SCHEMA}.block_comments (
+    id              SERIAL PRIMARY KEY,
+    block_id        INTEGER NOT NULL REFERENCES {SCHEMA}.lesson_blocks(id) ON DELETE CASCADE,
+    user_id         INTEGER NOT NULL REFERENCES {SCHEMA}.users(id) ON DELETE CASCADE,
+    body            TEXT NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS {SCHEMA}.lesson_versions (
+    id              SERIAL PRIMARY KEY,
+    lesson_id       INTEGER NOT NULL REFERENCES {SCHEMA}.lessons(id) ON DELETE CASCADE,
+    author_id       INTEGER REFERENCES {SCHEMA}.users(id) ON DELETE SET NULL,
+    title           TEXT NOT NULL,
+    content_md      TEXT,
+    blocks          JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+INSERT INTO {SCHEMA}.organisations (name, slug)
+SELECT 'FastLearn', 'fastlearn'
+WHERE NOT EXISTS (SELECT 1 FROM {SCHEMA}.organisations WHERE slug = 'fastlearn');
+
+UPDATE {SCHEMA}.users
+SET organisation_id = (SELECT id FROM {SCHEMA}.organisations WHERE slug = 'fastlearn')
+WHERE organisation_id IS NULL;
+
+UPDATE {SCHEMA}.courses
+SET organisation_id = (
+    SELECT u.organisation_id FROM {SCHEMA}.users u WHERE u.id = {SCHEMA}.courses.instructor_id
+)
+WHERE organisation_id IS NULL AND instructor_id IS NOT NULL;
+
+INSERT INTO {SCHEMA}.organisation_members (organisation_id, user_id, org_role)
+SELECT u.organisation_id, u.id, CASE WHEN u.role = 'admin' THEN 'admin' ELSE 'member' END
+FROM {SCHEMA}.users u
+WHERE u.organisation_id IS NOT NULL
+ON CONFLICT (organisation_id, user_id) DO NOTHING;
+
+INSERT INTO {SCHEMA}.course_roles (course_id, user_id, role)
+SELECT c.id, c.instructor_id, 'owner'
+FROM {SCHEMA}.courses c
+WHERE c.instructor_id IS NOT NULL
+ON CONFLICT (course_id, user_id) DO NOTHING;
+
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_lessons_module ON {SCHEMA}.lessons(module_id, order_idx);
 CREATE INDEX IF NOT EXISTS idx_modules_course ON {SCHEMA}.modules(course_id, order_idx);
@@ -624,6 +713,10 @@ CREATE INDEX IF NOT EXISTS idx_exercise_attempts_lesson ON {SCHEMA}.exercise_att
 CREATE INDEX IF NOT EXISTS idx_curriculum_program_lookup ON {SCHEMA}.curriculum_programs(subject_code, grade_code, is_active);
 CREATE INDEX IF NOT EXISTS idx_curriculum_topic_program ON {SCHEMA}.curriculum_topics(program_id, order_idx);
 CREATE INDEX IF NOT EXISTS idx_curriculum_outcome_topic ON {SCHEMA}.curriculum_outcomes(topic_id, order_idx);
+CREATE INDEX IF NOT EXISTS idx_course_roles_user ON {SCHEMA}.course_roles(user_id);
+CREATE INDEX IF NOT EXISTS idx_lesson_blocks_lesson ON {SCHEMA}.lesson_blocks(lesson_id, position);
+CREATE INDEX IF NOT EXISTS idx_lesson_versions_lesson ON {SCHEMA}.lesson_versions(lesson_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_courses_organisation ON {SCHEMA}.courses(organisation_id);
 
 -- Normalise the legacy role name and keep one deliberately scoped administrator.
 UPDATE {SCHEMA}.users SET role = 'teacher' WHERE role = 'instructor';
@@ -1390,20 +1483,38 @@ def course_is_editable_by(user: dict, course: dict | None) -> bool:
 
 
 def can_manage_course(conn, user: dict, course_id: int) -> bool:
+    import collaboration
     row = conn.execute(sa.text(f"""
-        SELECT id, instructor_id, is_default FROM {S}.courses WHERE id = :course
+        SELECT id, instructor_id, is_default, organisation_id FROM {S}.courses WHERE id = :course
     """), {"course": course_id}).mappings().first()
-    return course_is_editable_by(user, dict(row) if row else None)
+    if not row:
+        return False
+    course = dict(row)
+    if collaboration.platform_admin(user):
+        return True
+    if not collaboration.same_tenant(user, course):
+        return False
+    role = collaboration.course_role(conn, user.get("id"), course_id)
+    if role in {"owner", "editor"}:
+        return True
+    if role == "reviewer":
+        return False
+    return course_is_editable_by(user, course)
 
 
 def get_managed_courses(conn, user: dict, lang: str = "en") -> list[dict]:
-    if user.get("role") == "admin":
+    import collaboration
+    if collaboration.platform_admin(user):
         return get_courses(conn, published_only=False, lang=lang)
     rows = conn.execute(sa.text(f"""
-        SELECT c.* FROM {S}.courses c
-        WHERE c.instructor_id = :teacher AND COALESCE(c.is_default, false) = false
+        SELECT DISTINCT c.* FROM {S}.courses c
+        LEFT JOIN {S}.course_roles r
+          ON r.course_id = c.id AND r.user_id = :teacher
+        WHERE COALESCE(c.is_default, false) = false
+          AND (c.instructor_id = :teacher OR r.user_id IS NOT NULL)
+          AND (c.organisation_id IS NULL OR :org IS NULL OR c.organisation_id = :org)
         ORDER BY c.created_at DESC
-    """), {"teacher": user["id"]}).mappings().all()
+    """), {"teacher": user["id"], "org": user.get("organisation_id")}).mappings().all()
     return _localized(rows, "courses", lang, conn)
 
 

@@ -33,6 +33,7 @@ import question_generation
 import school
 import eu_llm
 import package_export
+import collaboration
 import visualizations
 import voice
 from app_version import APP_VERSION
@@ -235,6 +236,9 @@ def _curriculum_language(
 
 
 voice.register_voice_routes(app, _get_session_user)
+
+
+collaboration.register(app, _require_login)
 
 
 def _require_teacher(req):
@@ -574,7 +578,7 @@ def dashboard(req):
         return app_shell(content, user=user, active="dashboard", lang=lang, current_path="/app/dashboard")
 
     with db.connect() as conn:
-        courses = db.get_courses(conn, lang=lang)
+        courses = collaboration.restrict_catalogue(user, db.get_courses(conn, lang=lang))
         import sqlalchemy as sa
         lessons_done = conn.execute(
             sa.text(f"SELECT count(*) FROM {db.S}.lesson_progress WHERE user_id = :u AND status = 'completed'"),
@@ -642,7 +646,7 @@ def courses_page(req):
 
     lang = get_lang(req)
     with db.connect() as conn:
-        courses = db.get_courses(conn, lang=lang)
+        courses = collaboration.restrict_catalogue(user, db.get_courses(conn, lang=lang))
         import sqlalchemy as sa
         enrolments = conn.execute(
             sa.text(f"SELECT course_id FROM {db.S}.enrolments WHERE user_id = :u"),
@@ -693,8 +697,9 @@ def course_detail(req, slug: str):
     with db.connect() as conn:
         lang = _curriculum_language(req, conn, course_slug=slug)
         course = db.get_course(conn, slug, lang=lang)
-        if not course:
+        if not course or not collaboration.course_visible(user, course):
             return Response("Course not found", status_code=404)
+        collab_role = collaboration.course_role(conn, user["id"], course["id"])
 
         modules = db.get_modules(conn, course["id"], lang=lang)
         import sqlalchemy as sa
@@ -742,6 +747,7 @@ def course_detail(req, slug: str):
     is_staff = user.get("role") in {"teacher", "instructor", "admin"}
     staff_actions = Div(
         (A(t("edit_course", lang), href=f"/app/configure?step=2&course_id={course['id']}", cls="btn btn-primary") if can_edit else ""),
+        (A(t("coediting", lang), href=f"/app/collaborate/course/{course['id']}", cls="btn btn-secondary") if can_edit or collab_role else ""),
         (Form(
             Button(t("clone_course", lang), type="submit", cls="btn btn-secondary"),
             method="post", action=f"/app/course/{course['id']}/clone",
@@ -2454,6 +2460,7 @@ async def create_course(req):
              "i": user["id"], "country": country_code or None, "grade": grade_code or None},
         )
         course = db.get_course(conn, slug)
+        collaboration.attach_course(conn, course["id"], user)
         if selected_program:
             db.attach_course_curriculum(conn, course_id=course["id"], program_id=selected_program["id"])
 
@@ -2537,6 +2544,7 @@ async def create_lesson(req):
             {"m": int(module_id), "t": title, "c": content_md, "xp": xp_reward, "dur": duration_min, "o": order_idx, "v": video_url},
         )
         lesson_id = result.scalar()
+        collaboration.record_created(conn, user, lesson_id, title, content_md)
 
     return RedirectResponse(
         f"/app/configure?step=3&course_id={course_id}&module_id={module_id}&msg=Lesson+added!",

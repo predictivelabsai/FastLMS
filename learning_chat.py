@@ -250,15 +250,22 @@ def _course_for_lesson(conn, lesson_id: int, lang: str) -> dict | None:
     return db._localized([row], "courses", lang, conn)[0] if row else None
 
 
-def _course_picker(conn, lang: str) -> dict:
-    choices = _choices((course["title"], course["id"]) for course in db.get_courses(conn, lang=lang))
+def _course_picker(conn, lang: str, user_id: int | None = None) -> dict:
+    courses = db.get_courses(conn, lang=lang)
+    if user_id and hasattr(conn, "execute"):
+        import collaboration
+        courses = collaboration.restrict_catalogue(db.get_user(conn, user_id) or {}, courses)
+    choices = _choices((course["title"], course["id"]) for course in courses)
     context = {"phase": "course_picker", "choices": choices}
     return {"title": "New Chat", "context": context,
             "content": f"{_copy(lang)['welcome']}\n\n{_choice_markdown(choices)}"}
 
 
-def _staff_picker(conn, lang: str, role: str) -> dict:
+def _staff_picker(conn, lang: str, role: str, user_id: int | None = None) -> dict:
     courses = db.get_courses(conn, lang=lang)
+    if user_id and hasattr(conn, "execute"):
+        import collaboration
+        courses = collaboration.restrict_catalogue(db.get_user(conn, user_id) or {}, courses)
     destinations = [(course["title"], f"/app/course/{course['slug']}") for course in courses]
     destinations.extend([
         (_copy(lang)["create_course"], "/app/configure"),
@@ -279,8 +286,13 @@ def _staff_picker(conn, lang: str, role: str) -> dict:
 
 def _show_course(conn, user_id: int, course_id: int, lang: str) -> dict:
     course = _course_by_id(conn, course_id, lang)
+    if course:
+        import collaboration
+        user = db.get_user(conn, user_id) or {}
+        if not collaboration.course_visible(user, course):
+            course = None
     if not course:
-        return _course_picker(conn, lang)
+        return _course_picker(conn, lang, user_id)
     conn.execute(sa.text(f"""
         INSERT INTO {db.S}.enrolments (user_id, course_id)
         VALUES (:user, :course) ON CONFLICT DO NOTHING
@@ -302,7 +314,7 @@ def _show_lesson(conn, user_id: int, lesson_id: int, lang: str) -> dict:
     lesson = db.get_lesson(conn, lesson_id, lang=lang)
     course = _course_for_lesson(conn, lesson_id, lang)
     if not lesson or not course:
-        return _course_picker(conn, lang)
+        return _course_picker(conn, lang, user_id)
     access = db.lesson_access(conn, user_id, lesson_id)
     if not access["unlocked"]:
         message = (
@@ -352,7 +364,7 @@ def _start_exercise(conn, user_id: int, lesson_id: int, lang: str, exercise_id: 
         else db.get_next_lesson_exercise(conn, lesson_id, user_id, lang)
     )
     if not lesson or not course:
-        return _course_picker(conn, lang)
+        return _course_picker(conn, lang, user_id)
     if not exercise:
         exercises = db.get_lesson_exercises(conn, lesson_id, lang, user_id=user_id)
         exercise = exercises[0] if exercises else None
@@ -551,7 +563,7 @@ def _quiz_question(conn, context: dict, lang: str, lead: str = "") -> dict:
 def _start_quiz(conn, user_id: int, quiz_id: int, lang: str) -> dict:
     quiz = conn.execute(sa.text(f"SELECT * FROM {db.S}.quizzes WHERE id = :id"), {"id": quiz_id}).mappings().first()
     if not quiz:
-        return _course_picker(conn, lang)
+        return _course_picker(conn, lang, user_id)
     lesson = db.get_lesson(conn, quiz["lesson_id"], lang=lang)
     course = _course_for_lesson(conn, quiz["lesson_id"], lang)
     learner_level = conn.execute(sa.text(f"""
@@ -646,7 +658,7 @@ def initial_response(
     lesson_id: int | None = None, quiz_id: int | None = None, role: str = "student",
 ) -> dict:
     if role in {"teacher", "instructor", "admin"} and mode == "courses" and not any((course_slug, lesson_id, quiz_id)):
-        return _staff_picker(conn, lang, "teacher" if role == "instructor" else role)
+        return _staff_picker(conn, lang, "teacher" if role == "instructor" else role, user_id)
     if mode == "language":
         return _language_picker(lang)
     if quiz_id:
@@ -657,7 +669,7 @@ def initial_response(
         course = db.get_course(conn, course_slug, lang=lang)
         if course:
             return _show_course(conn, user_id, course["id"], lang)
-    return _course_picker(conn, lang)
+    return _course_picker(conn, lang, user_id)
 
 
 def handle_guided_message(
@@ -704,7 +716,7 @@ def handle_guided_message(
         if value == "lessons":
             return _show_course(conn, user_id, int(context["course_id"]), lang)
         if value == "courses":
-            return _course_picker(conn, lang)
+            return _course_picker(conn, lang, user_id)
     if phase == "exercise_feedback":
         if value == "next":
             return _start_exercise(conn, user_id, int(context["lesson_id"]), lang)
@@ -716,7 +728,7 @@ def handle_guided_message(
         if value == "lesson":
             return _show_lesson(conn, user_id, int(context["lesson_id"]), lang)
         if value == "courses":
-            return _course_picker(conn, lang)
+            return _course_picker(conn, lang, user_id)
     if phase == "quiz":
         questions = _quiz_questions(conn, context, lang)
         index = int(context.get("quiz_index", 0))
@@ -736,7 +748,7 @@ def handle_guided_message(
             return result
         return _quiz_question(conn, context, lang, lead)
     if phase == "quiz_done":
-        return _show_course(conn, user_id, int(context["course_id"]), lang) if value == "lessons" else _course_picker(conn, lang)
+        return _show_course(conn, user_id, int(context["course_id"]), lang) if value == "lessons" else _course_picker(conn, lang, user_id)
     if phase == "language_native":
         return _language_target_picker(str(value), lang)
     if phase == "language_target":
