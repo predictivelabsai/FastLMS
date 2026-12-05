@@ -250,6 +250,10 @@ def _require_teacher(req):
     return user, None
 
 
+import activities
+activities.register(app, _require_teacher)
+
+
 def _password_form(lang: str):
     return Div(
         H2(t("change_password", lang), style="font-size:16px; margin:24px 0 8px;"),
@@ -2341,12 +2345,18 @@ def configure_page(req):
                     Input(type="hidden", name="module_id", value=module_id),
                     Input(type="hidden", name="lesson_id", value=lesson_id),
                     Input(type="hidden", name="quiz_id", value=str(quiz["id"])),
+                    Div(Label("Type", cls="form-label"), Select(
+                        Option("Multiple choice", value="multiple_choice", selected=True),
+                        Option("Fill in the blank", value="fill_in"),
+                        Option("Drag into order", value="drag_drop"),
+                        Option("Hotspot", value="hotspot"),
+                        name="question_type", cls="form-input"), cls="form-group"),
                     Div(Label("Question", cls="form-label"), Textarea(name="question_text", cls="form-input", rows=2, required=True, placeholder="What is the capital of France?"), cls="form-group"),
-                    Div(Label("Option A", cls="form-label"), Input(name="option_a", cls="form-input", required=True), cls="form-group"),
-                    Div(Label("Option B", cls="form-label"), Input(name="option_b", cls="form-input", required=True), cls="form-group"),
+                    Div(Label("Option A", cls="form-label"), Input(name="option_a", cls="form-input"), cls="form-group"),
+                    Div(Label("Option B", cls="form-label"), Input(name="option_b", cls="form-input"), cls="form-group"),
                     Div(Label("Option C", cls="form-label"), Input(name="option_c", cls="form-input"), cls="form-group"),
                     Div(Label("Option D", cls="form-label"), Input(name="option_d", cls="form-input"), cls="form-group"),
-                    Div(Label("Correct Answer (exact text of correct option)", cls="form-label"), Input(name="correct_answer", cls="form-input", required=True), cls="form-group"),
+                    Div(Label("Correct answer. For drag-into-order, join the items with | in the right order.", cls="form-label"), Input(name="correct_answer", cls="form-input", required=True), cls="form-group"),
                     Div(Label("Explanation", cls="form-label"), Textarea(name="explanation", cls="form-input", rows=2, placeholder="Why this is the correct answer..."), cls="form-group"),
                     Div(Label("Difficulty", cls="form-label"), Select(
                         Option("Easier", value="1"), Option("Standard", value="2", selected=True),
@@ -2601,6 +2611,9 @@ async def create_question(req):
     module_id = form.get("module_id", "")
     lesson_id = form.get("lesson_id", "")
     quiz_id = form.get("quiz_id", "")
+    question_type = str(form.get("question_type") or "multiple_choice").strip()
+    if question_type not in {"multiple_choice", "fill_in", "drag_drop", "hotspot"}:
+        question_type = "multiple_choice"
     question_text = form.get("question_text", "").strip()
     option_a = form.get("option_a", "").strip()
     option_b = form.get("option_b", "").strip()
@@ -2636,10 +2649,10 @@ async def create_question(req):
         ).scalar()
         conn.execute(
             sa.text(f"""
-                INSERT INTO {db.S}.quiz_questions (quiz_id, question_text, options, correct_answer, explanation, order_idx, difficulty_level)
-                VALUES (:q, :qt, :opts, :ca, :ex, :o, :level)
+                INSERT INTO {db.S}.quiz_questions (quiz_id, question_text, question_type, options, correct_answer, explanation, order_idx, difficulty_level)
+                VALUES (:q, :qt, :kind, :opts, :ca, :ex, :o, :level)
             """),
-            {"q": int(quiz_id), "qt": question_text, "opts": json.dumps(options), "ca": correct_answer,
+            {"q": int(quiz_id), "qt": question_text, "kind": question_type, "opts": json.dumps(options), "ca": correct_answer,
              "ex": explanation, "o": count, "level": difficulty_level},
         )
 

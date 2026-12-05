@@ -7,7 +7,7 @@
   var scorm = null;
   var scormOn = false;
   var finished = false;
-  var state = { lesson: 0, visited: {}, answers: {}, checked: {} };
+  var state = { lesson: 0, visited: {}, answers: {}, checked: {}, scenarioDone: {}, scenarioNode: {}, scenarioRatio: {}, scenarioPath: {}, hotspotStep: {}, scenarioFeedback: {} };
   var lrs = null;
   var sent = {};
   window.__fastlearnStatements = [];
@@ -46,6 +46,12 @@
         state.answers = saved.answers || {};
         state.visited = saved.visited || {};
         state.checked = saved.checked || {};
+        state.scenarioDone = saved.scenarioDone || {};
+        state.scenarioNode = saved.scenarioNode || {};
+        state.scenarioRatio = saved.scenarioRatio || {};
+        state.scenarioPath = saved.scenarioPath || {};
+        state.hotspotStep = saved.hotspotStep || {};
+        state.scenarioFeedback = saved.scenarioFeedback || {};
         if (typeof saved.lesson === "number") state.lesson = saved.lesson;
       } catch (error) { /* ignore corrupt suspend data */ }
     }
@@ -70,6 +76,8 @@
     if (!scormOn) return;
     var payload = JSON.stringify({
       lesson: state.lesson, visited: state.visited, answers: state.answers, checked: state.checked,
+      scenarioDone: state.scenarioDone, scenarioNode: state.scenarioNode, scenarioRatio: state.scenarioRatio,
+      scenarioPath: state.scenarioPath, hotspotStep: state.hotspotStep, scenarioFeedback: state.scenarioFeedback,
     });
     if (payload.length > 4000) {
       payload = JSON.stringify({ lesson: state.lesson, visited: state.visited });
@@ -90,13 +98,33 @@
     return all;
   }
 
+  function questionCorrect(question) {
+    var answer = state.answers[question.id];
+    var type = question.type || "multiple_choice";
+    if (type === "fill_in") {
+      return String(answer || "").trim().toLowerCase() === String(question.answer || "").trim().toLowerCase();
+    }
+    if (type === "drag_drop") {
+      return JSON.stringify(answer || []) === JSON.stringify(question.correctOrder || []);
+    }
+    if (type === "hotspot") return String(answer || "") === String(question.correctRegion || "");
+    return Number(answer) === Number(question.correctIndex);
+  }
+
   function score() {
-    var all = questions();
-    if (!all.length) return 100;
-    var correct = all.filter(function (question) {
-      return Number(state.answers[question.id]) === Number(question.correctIndex);
-    }).length;
-    return Math.round((correct / all.length) * 100);
+    var earned = 0;
+    var total = 0;
+    questions().forEach(function (question) {
+      total += 1;
+      if (questionCorrect(question)) earned += 1;
+    });
+    (course.lessons || []).forEach(function (lesson) {
+      if (!lesson.scenario) return;
+      total += 1;
+      earned += Number(state.scenarioRatio[lesson.id] || 0);
+    });
+    if (!total) return 100;
+    return Math.round((earned / total) * 100);
   }
 
   function ready() {
@@ -104,9 +132,12 @@
     if (!lessons.length) return true;
     var seen = lessons.every(function (lesson) { return state.visited[lesson.id]; });
     var answered = questions().every(function (question) {
-      return state.answers[question.id] !== undefined;
+      return state.answers[question.id] !== undefined && state.answers[question.id] !== "";
     });
-    return seen && answered;
+    var scenarios = lessons.every(function (lesson) {
+      return !lesson.scenario || state.scenarioDone[lesson.id];
+    });
+    return seen && answered && scenarios;
   }
 
   function outcome() {
@@ -236,6 +267,107 @@
     return node;
   }
 
+  function typeResponse(question) {
+    var answer = state.answers[question.id];
+    if (Array.isArray(answer)) return answer.join("|");
+    if ((question.type || "multiple_choice") === "multiple_choice") {
+      return (question.options || [])[answer] || "";
+    }
+    return String(answer || "");
+  }
+
+  function scenarioNode(lesson) {
+    var scenario = lesson.scenario;
+    var current = state.scenarioNode[lesson.id] || scenario.start;
+    return (scenario.nodes || []).filter(function (node) { return node.id === current; })[0] || (scenario.nodes || [])[0];
+  }
+
+  function finishScenario(lesson, ratio) {
+    state.scenarioDone[lesson.id] = true;
+    state.scenarioRatio[lesson.id] = ratio;
+  }
+
+  function renderScenario(lesson) {
+    var node = scenarioNode(lesson);
+    var box = el("section", { class: "scenario", "aria-label": "Scenario" });
+    if (!node) return box;
+    box.appendChild(el("p", { text: node.text || "" }));
+    if (state.scenarioFeedback[lesson.id]) {
+      box.appendChild(el("p", { class: "feedback good", text: state.scenarioFeedback[lesson.id] }));
+    }
+    if (node.type === "content") {
+      var next = el("button", { type: "button", text: "Continue" });
+      next.addEventListener("click", function () {
+        state.scenarioNode[lesson.id] = node.next;
+        render();
+      });
+      box.appendChild(next);
+    } else if (node.type === "choice") {
+      (node.choices || []).forEach(function (choice) {
+        var button = el("button", { type: "button", text: choice.label });
+        button.addEventListener("click", function () {
+          var path = state.scenarioPath[lesson.id] || [];
+          path.push({ node: node.id, choice: choice.label, score: choice.score || 0 });
+          state.scenarioPath[lesson.id] = path;
+          state.scenarioFeedback[lesson.id] = choice.feedback || "";
+          state.scenarioNode[lesson.id] = choice.next;
+          render();
+        });
+        box.appendChild(button);
+      });
+    } else if (node.type === "hotspot") {
+      var stepIndex = state.hotspotStep[lesson.id] || 0;
+      var step = (node.steps || [])[stepIndex];
+      box.appendChild(el("p", { text: "Step " + (stepIndex + 1) + " of " + (node.steps || []).length }));
+      (node.steps || []).forEach(function (item, index) {
+        var button = el("button", { type: "button", class: "hotspot", text: item.label });
+        button.addEventListener("click", function () {
+          if (index !== stepIndex) {
+            var status = document.getElementById("status");
+            if (status) status.textContent = "Try the next step in order.";
+            return;
+          }
+          var path = state.scenarioPath[lesson.id] || [];
+          path.push({ node: node.id, step: item.label });
+          state.scenarioPath[lesson.id] = path;
+          state.hotspotStep[lesson.id] = stepIndex + 1;
+          if (stepIndex + 1 >= (node.steps || []).length) {
+            state.scenarioNode[lesson.id] = node.next;
+            state.hotspotStep[lesson.id] = 0;
+          }
+          render();
+        });
+        box.appendChild(button);
+      });
+      if (step) box.appendChild(el("p", { text: step.feedback || "" }));
+    } else if (node.type === "end") {
+      var ratio = scenarioRatio(lesson);
+      finishScenario(lesson, ratio);
+      box.appendChild(el("p", { class: "feedback good", text: "Scenario complete." }));
+    }
+    return box;
+  }
+
+  function scenarioRatio(lesson) {
+    var maximum = 0;
+    var earned = 0;
+    (lesson.scenario.nodes || []).forEach(function (node) {
+      if (node.type === "choice") {
+        var best = 0;
+        (node.choices || []).forEach(function (choice) { best = Math.max(best, Number(choice.score || 0)); });
+        maximum += best;
+      } else if (node.type === "hotspot") {
+        maximum += (node.steps || []).length;
+      }
+    });
+    (state.scenarioPath[lesson.id] || []).forEach(function (event) {
+      if (event.choice) earned += Number(event.score || 0);
+      if (event.step) earned += 1;
+    });
+    if (!maximum) return 1;
+    return earned / maximum;
+  }
+
   function render() {
     var root = document.getElementById("app");
     root.textContent = "";
@@ -264,18 +396,50 @@
     var mainChildren = [el("h2", { text: lesson.title }), body];
     if (lesson.aiGenerated) mainChildren.unshift(el("p", { class: "ai-label", text: "AI-ga loodud" }));
 
+    if (lesson.scenario) mainChildren.push(renderScenario(lesson));
+
     (lesson.questions || []).forEach(function (question) {
-      var options = (question.options || []).map(function (option, index) {
-        var input = el("input", { type: "radio", name: "q-" + question.id, value: String(index) });
-        if (Number(state.answers[question.id]) === index) input.checked = true;
-        input.addEventListener("change", function () { state.answers[question.id] = index; });
-        var label = el("label", { class: "option" }, [input, el("span", { text: option })]);
-        return label;
-      });
+      var type = question.type || "multiple_choice";
+      var options;
+      if (type === "fill_in") {
+        var input = el("input", { type: "text", name: "q-" + question.id, value: state.answers[question.id] || "" });
+        input.addEventListener("input", function () { state.answers[question.id] = input.value; });
+        options = [el("label", { class: "option" }, [input])];
+      } else if (type === "drag_drop") {
+        var order = state.answers[question.id] || (question.options || []).slice();
+        state.answers[question.id] = order;
+        options = order.map(function (option, index) {
+          var up = el("button", { type: "button", text: "Up" });
+          up.addEventListener("click", function () {
+            if (index === 0) return;
+            var next = order.slice();
+            var swap = next[index - 1];
+            next[index - 1] = next[index];
+            next[index] = swap;
+            state.answers[question.id] = next;
+            render();
+          });
+          return el("div", { class: "option" }, [el("span", { text: option }), up]);
+        });
+      } else if (type === "hotspot") {
+        options = (question.options || []).map(function (option) {
+          var button = el("button", { type: "button", text: option });
+          if (state.answers[question.id] === option) button.className = "done";
+          button.addEventListener("click", function () { state.answers[question.id] = option; render(); });
+          return button;
+        });
+      } else {
+        options = (question.options || []).map(function (option, index) {
+          var input = el("input", { type: "radio", name: "q-" + question.id, value: String(index) });
+          if (Number(state.answers[question.id]) === index) input.checked = true;
+          input.addEventListener("change", function () { state.answers[question.id] = index; });
+          return el("label", { class: "option" }, [input, el("span", { text: option })]);
+        });
+      }
       var field = el("fieldset", {}, [el("legend", { text: question.text })].concat(options));
       if (question.aiGenerated) field.appendChild(el("p", { class: "ai-label", text: "AI-ga loodud" }));
       if (state.checked[question.id]) {
-        var correct = Number(state.answers[question.id]) === Number(question.correctIndex);
+        var correct = questionCorrect(question);
         field.appendChild(el("p", {
           class: "feedback " + (correct ? "good" : "bad"),
           text: (correct ? "Correct. " : "Not quite. ") + (question.explanation || ""),
@@ -289,13 +453,14 @@
       (lesson.questions || []).forEach(function (question) {
         if (state.answers[question.id] === undefined) return;
         state.checked[question.id] = true;
-        var correct = Number(state.answers[question.id]) === Number(question.correctIndex);
+        var correct = questionCorrect(question);
+        var response = typeResponse(question);
         statement(
           "http://adlnet.gov/expapi/verbs/answered",
           "answered",
           course.activityId + "/questions/" + question.id,
           question.text,
-          { success: correct, response: question.options[state.answers[question.id]] || "" },
+          { success: correct, response: response },
         );
       });
       persist(finished ? outcome().status : "incomplete");
