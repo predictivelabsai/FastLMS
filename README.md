@@ -99,9 +99,7 @@ MISTRAL_API_KEY=...
 python seed.py
 ```
 
-This creates the `fastlms` schema, 3 demo courses (Python, ML, FastHTML), the protected Chess Foundations course, Primary Science, Chemistry Fundamentals, Advanced Chemistry, art and music reference courses, 11 badges, and two accounts:
-- **Teacher**: `instructor@fastlms.dev` / `admin`
-- **Student**: `student@fastlms.dev` / `admin`
+This creates the `fastlms` schema, 3 demo courses (Python, ML, FastHTML), the protected Chess Foundations course, Primary Science, Chemistry Fundamentals, Advanced Chemistry, art and music reference courses, 11 badges, and local teacher and student accounts. The seed command prints those addresses. Do not copy passwords into documentation or tickets.
 
 To add the six optional academic subjects (Mathematics, Physics, Biology, English, Geography, and Creative Writing):
 
