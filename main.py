@@ -252,8 +252,10 @@ def _require_teacher(req):
 
 import activities
 import design
+import security
 activities.register(app, _require_teacher)
 design.register(app, _require_teacher)
+security.register(app, _require_login)
 
 
 def _password_form(lang: str):
@@ -459,12 +461,21 @@ async def login_post(req):
     form = await req.form()
     email = form.get("email", "").strip().lower()
     password = form.get("password", "")
+    client = req.client.host if req.client else "local"
+    key = f"{client}|{email}"
     with db.begin() as conn:
         user = db.get_user_by_email(conn, email)
-        if not user or not _verify_user_password(password, user["password_hash"]):
+        password_ok = bool(user) and _verify_user_password(password, user["password_hash"])
+        decision = security.decide_login(user if password_ok else None, password_ok, str(form.get("code") or ""), security.login_limiter, key)
+        if decision == "limited":
+            return RedirectResponse("/auth/login?error=Too+many+attempts.+Try+again+later.", status_code=303)
+        if decision == "invalid":
             return RedirectResponse("/auth/login?error=Invalid+email+or+password", status_code=303)
         if _is_legacy_password_hash(user["password_hash"]):
             _upgrade_legacy_password(conn, user["id"], password)
+        if decision == "totp":
+            req.session["pending_totp_user_id"] = user["id"]
+            return RedirectResponse("/auth/totp", status_code=303)
         req.session["user_id"] = user["id"]
     return RedirectResponse("/app", status_code=303)
 
@@ -1942,6 +1953,7 @@ def profile_page(req):
                 cls="dashboard-grid staff-dashboard-grid",
             ),
             P(t("staff_profile_help", lang), cls="staff-profile-note"),
+            A("Authenticator", href="/app/profile/security"),
             _password_form(lang),
             (_ai_switch(user, lang) if user.get("role") == "admin" else ""),
             cls="page-content",
